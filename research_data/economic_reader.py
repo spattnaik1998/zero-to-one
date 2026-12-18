@@ -3,7 +3,7 @@ import os
 
 import pandas as pd
 
-from .database import connect
+from .database import connect, approved_snapshot
 
 
 class EconomicReader:
@@ -12,9 +12,7 @@ class EconomicReader:
             snapshot_id = os.environ.get("THIEL_SQL_SNAPSHOT")
         with connect() as db:
             if snapshot_id is None:
-                snapshot_id = db.execute(
-                    "SELECT MAX(snapshot_id) FROM research.economic_indicator"
-                ).fetchval()
+                snapshot_id = approved_snapshot(db)
             if not snapshot_id or not str(snapshot_id).isdigit() or int(snapshot_id) < 1:
                 raise ValueError("A positive, sealed economic snapshot ID is required")
             self.snapshot_id = int(snapshot_id)

@@ -265,6 +265,11 @@ def test_economic_revision_and_reader_permissions(catalog,tmp_path,monkeypatch):
     assert economic_reader.EconomicReader(first).series("OPHNFB").equals(before)
     assert before.iloc[0] == 2.5
     monkeypatch.delenv("THIEL_SQL_SNAPSHOT", raising=False)
+    with pytest.raises(LookupError,match="No approved snapshot"):
+        economic_reader.EconomicReader()
+    catalog.execute("EXEC research.activate_snapshot ?,0,?",first,b"a"*32)
+    assert economic_reader.EconomicReader().snapshot_id==first
+    catalog.execute("EXEC research.activate_snapshot ?,?,?",second,first,b"b"*32)
     latest = economic_reader.EconomicReader()
     assert latest.snapshot_id == second and latest.series("OPHNFB").iloc[0] == 3.5
     with pytest.raises(LookupError,match="Missing required series"):

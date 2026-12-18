@@ -5,14 +5,14 @@ import os
 
 import pandas as pd
 
-from .database import connect
+from .database import connect, approved_snapshot
 
 
 class SecReader:
     def __init__(self, snapshot_id=None):
         with connect() as db:
             if snapshot_id is None:
-                snapshot_id = db.execute("SELECT MAX(snapshot_id) FROM research.sec_input").fetchval()
+                snapshot_id = approved_snapshot(db)
             if not snapshot_id or not str(snapshot_id).isdigit() or int(snapshot_id) <= 0:
                 raise ValueError("A positive, sealed SEC snapshot ID is required")
             self.snapshot_id = int(snapshot_id)

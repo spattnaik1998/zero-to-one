@@ -36,6 +36,13 @@ def connect():
         yield db
 
 
+def approved_snapshot(db):
+    snapshot = db.execute("SELECT snapshot_id FROM research.active_snapshot").fetchval()
+    if snapshot is None:
+        raise LookupError("No approved snapshot. Pin a sealed ID for validation.")
+    return snapshot
+
+
 def scripts():
     result = []
     for version, path in enumerate(sorted(MIGRATIONS.glob("*.sql")), 1):

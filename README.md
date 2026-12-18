@@ -62,7 +62,7 @@ Then rebuild the report:
 python findings_report.py
 ```
 
-H1 through H8 use [sealed SQL Server inputs](research_data/README.md). Set `THIEL_SQL_SNAPSHOT=4` before starting a notebook kernel to pin the combined economic, SEC, market and labor data. The readers default to their latest available sealed snapshot.
+H1 through H8 use [sealed SQL Server inputs](research_data/README.md). Set `THIEL_SQL_SNAPSHOT=4` before starting a notebook kernel to pin the combined economic, SEC, market and labor data. The readers default to the approved SQL snapshot.
 
 `THIEL_SYNTHETIC=1` is for testing only. Some inputs, including the YC directory and reference series, still require SQL Server.
 

@@ -5,7 +5,7 @@ import os
 
 import pandas as pd
 
-from .database import connect
+from .database import connect, approved_snapshot
 from .economic_reader import EconomicReader
 
 
@@ -13,7 +13,7 @@ class LaborReader:
     def __init__(self, snapshot=None):
         with connect() as db:
             if snapshot is None:
-                snapshot = db.execute("SELECT MAX(snapshot_id) FROM research.labor_input").fetchval()
+                snapshot = approved_snapshot(db)
             if not snapshot or not str(snapshot).isdigit():
                 raise ValueError("Expected a sealed labor snapshot")
             self.snapshot_id = int(snapshot)

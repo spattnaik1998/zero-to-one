@@ -4,7 +4,7 @@ import io
 import os
 import pandas as pd
 
-from .database import connect
+from .database import connect, approved_snapshot
 
 MEASURES = {"t9": ["n_ipos","pct_eps_negative"], "t15b": ["n_spacs","proceeds_bn"],
             "t16b": ["n_ipos","first_day_pct","bhr3_raw_pct","bhr3_market_adj_pct","bhr3_style_adj_pct"]}
@@ -15,7 +15,7 @@ class MarketReader:
     def __init__(self, snapshot=None):
         with connect() as db:
             if snapshot is None:
-                snapshot = db.execute("SELECT MAX(snapshot_id) FROM research.market_input").fetchval()
+                snapshot = approved_snapshot(db)
             if not snapshot or not str(snapshot).isdigit():
                 raise ValueError("Expected a sealed market snapshot")
             self.snapshot_id = int(snapshot)

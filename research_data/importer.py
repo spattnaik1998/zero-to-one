@@ -26,6 +26,7 @@ class Source:
     media: str = "text/csv"
     fetch: Callable[[], bytes] | None = None
     expected_rows: int | None = None
+    retained: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,8 @@ def acquire(source, mode):
             payload = source.fetch()
             if not isinstance(payload, bytes):
                 raise Invalid("expected_bytes")
-            return payload, datetime.now(timezone.utc).replace(tzinfo=None)
+            received = None if source.retained else datetime.now(timezone.utc).replace(tzinfo=None)
+            return payload, received
         except (TimeoutError, ConnectionError):
             if retry == 2:
                 raise
@@ -116,7 +118,8 @@ def ingest(requests, *, revision, mode="cache", batch_size=500):
         return load(db, requests, revision=revision, mode=mode, batch_size=batch_size)
 
 
-def load(db, requests, *, revision, mode="cache", batch_size=500):
+def load(db, requests, *, revision, mode="cache", batch_size=500,
+         expected_parent=None, check_staged=None, revisions=None):
     """Use a dedicated autocommit connection. Each call extends the latest sealed snapshot."""
     if not db.autocommit or db.execute("SELECT @@TRANCOUNT").fetchval():
         raise ValueError("Use a dedicated connection outside any transaction")
@@ -126,6 +129,8 @@ def load(db, requests, *, revision, mode="cache", batch_size=500):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", revision):
         raise ValueError("Invalid revision identifier")
     parent = db.execute("SELECT MAX(snapshot_id) FROM ingest.snapshot WHERE sealed_utc IS NOT NULL").fetchval()
+    if expected_parent is not None and parent != expected_parent:
+        raise Invalid("parent_changed")
     run = db.execute("EXEC ingest.begin_run ?,?", mode, revision).fetchval()
     assets, choices, seen = [], [], {}
     asset = row_no = None
@@ -140,7 +145,7 @@ def load(db, requests, *, revision, mode="cache", batch_size=500):
             if previous != src:
                 raise Invalid("conflicting_input")
             return entry
-        payload, received = acquire(src, mode)
+        payload, received = prefetched if src is selected_source else acquire(src, mode)
         input_id, asset = db.execute("EXEC ingest.capture ?,?,?,?,?,?,?",
                                      run, *key, payload, src.media, received).fetchone()
         phase = "parse"
@@ -177,7 +182,20 @@ def load(db, requests, *, revision, mode="cache", batch_size=500):
         seen[key] = src, entry
         return entry
 
+    selected_source = None
     try:
+        if revisions is not None:
+            if len(requests)!=1 or mode!="refresh" or parent!=revisions.row.snapshot_id:
+                raise Invalid("invalid_revision_scope")
+            db.execute("EXEC ingest.monitor_attempt ?,?,?",run,parent,revisions.row.requested_id)
+            selected_source = (requests[0].fallbacks or (requests[0].primary,))[-1]
+            prefetched = acquire(selected_source, mode)
+            if revisions.identical(selected_source.version, prefetched[0]):
+                phase = "publication"
+                db.execute("BEGIN TRANSACTION")
+                revisions.reuse(db,run,prefetched[1])
+                db.execute("COMMIT TRANSACTION")
+                return Result(run,parent,1,0,0)
         for request in requests:
             requested, selected, count = prepare(request.primary)
             chain = [selected]
@@ -196,9 +214,17 @@ def load(db, requests, *, revision, mode="cache", batch_size=500):
                 raise Invalid("fallback_chain_length")
             choices.append(dict(requested=requested, asset=selected, chain=encode(chain),
                                 allow_empty=request.allow_empty))
+        if check_staged is not None:
+            phase, row_no = "validation", None
+            check_staged(db, run, parent)
         phase, asset, row_no = "publication", None, None
         plan = encode(dict(assets=assets, choices=choices, required=len(requests)))
+        if revisions is not None:
+            db.execute("BEGIN TRANSACTION")
         snapshot = db.execute("EXEC ingest.publish_run ?,?,?", run, parent, plan).fetchval()
+        if revisions is not None:
+            revisions.record(db,run,snapshot)
+            db.execute("COMMIT TRANSACTION")
         return Result(run, snapshot, len(assets), sum(a["n"] for a in assets), sum(a["facts"] for a in assets))
     except BaseException as exc:
         code = str(exc) if isinstance(exc, Invalid) and re.fullmatch("[a-z_]{1,48}", str(exc)) else phase
