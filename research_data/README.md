@@ -75,7 +75,7 @@ Remove-Item Env:THIEL_INGEST_TESTS
 
 ## Stage 2.4 economic snapshot
 
-H6 uses research.economic_indicator in SQL Server for every real observation. The local baseline is snapshot 1. Set THIEL_SQL_SNAPSHOT before starting the notebook kernel to reproduce a specific selection. Without a pin, the reader selects the latest economic snapshot once at startup. A missing snapshot, unavailable server or missing required series raises an error. THIEL_SYNTHETIC=1 remains a separate test-only mode. H8 continues to use its legacy reader.
+H6 uses research.economic_indicator in SQL Server for every real observation. The local baseline is snapshot 1. Set THIEL_SQL_SNAPSHOT before starting the notebook kernel to reproduce a specific selection. Without a pin, the reader selects the latest economic snapshot once at startup. A missing snapshot, unavailable server or missing required series raises an error. THIEL_SYNTHETIC=1 remains a separate test-only mode. H8 uses EconomicReader pinned to its labor snapshot.
 
 Run the isolated verification from the project root to avoid overwriting published outputs.
 
@@ -117,3 +117,50 @@ python tools/verify_h6.py 2
 For a new installation, apply migrations through 0004 and establish the economic parent first. Run `python -m research_data.sec_import` with the retained SEC files and use the returned snapshot ID in the checks above. After verification, run `python -m research_data.sec_panels 2` with the actual snapshot ID under the authorized writer account. The research_builder role reads the sealed SEC views. The writer checks the SQL export against retained hashes before commit.
 
 For recipe verification set THIEL_TEST_PANELS to the resulting build/sec-build-*/roundtrip directory with the specific build folder substituted, then run `python -m pytest tests/test_analysis.py -q`. The assistant continues using approved panel files until release promotion.
+
+## Stage 2.6 research feeds
+
+Migration 0005 exposes research.market_input and the five research views yc_company, census_cell, price, ipo_stat and energy to research_builder. Snapshot 3 inherits the full economic and SEC selection from snapshot 2. H1 consumes YC, H2 Census, H4 quotes and delisted histories, and H5 quotes, Ritter tables and OWID solar data. The notebook workers need a SQL connection but no provider credentials.
+
+From the project root in the activated environment, check the existing snapshot with the retained private inputs and Step 1 archive available to the verifier.
+
+```powershell
+$env:THIEL_SQL_SNAPSHOT='3'
+python tools/verify_market_rows.py 3
+python tools/verify_markets.py 3
+$env:THIEL_MARKET_TESTS='1'
+python -m pytest tests/test_markets.py -q
+```
+
+The notebook check writes to build/markets-*/ and leaves publications untouched. It requires the frozen Windows replay archive and its hash. The permission test uses a temporary database user inside a rolled-back transaction.
+
+On a new installation, apply migrations through 0005 and load the economic and SEC parents before running `python -m research_data.market_import` as an authorized operator with the private inventory and source files. Use the returned snapshot ID for verification. The loader checks file hashes, record counts, numeric types and business keys before loading. Repeated observations from distinct price providers and distinct adjustment bases remain separate. Empty price responses are retained as selected inputs with zero rows. Unavailable names raise lookup errors.
+
+## Stage 2.7 labor data
+
+Install through migration 0006. The local retained snapshot is 4. H8 reads employment, soc_link, occupation_score and ai_exposure through the research schema, using the same snapshot for six economic series. Select the snapshot before kernel startup. To compare against the Windows replay use the baseline environment and PYTHONHASHSEED=0 before launching Python.
+
+```powershell
+$env:THIEL_SQL_SNAPSHOT='4'
+$env:THIEL_LABOR_TESTS='1'
+python -m pytest tests/test_labor.py -q
+python tools/verify_h8.py 4
+```
+
+The test suite requires retained files and a SQL operator account for the rolled-back permission probe. The verifier requires the private Windows replay archive, checksum and comparison record. Only the parent process reads baseline artifacts.
+
+For a fresh installation after the market snapshot, an authorized database owner can run `python -m research_data.labor_import` with the private Stage 2.2 inventory and retained files. It validates business keys, pins the six upstream digests in input parameters and records a separate archive-only acquisition before sealing the six analytical sources. If analytical loading fails, the archived evidence remains available. Use the returned snapshot ID for verification.
+
+## Stage 2.8 complete SQL rebuild
+
+Run from the checkout root using the project environment and local Windows authentication. The working directory needs a sealed combined snapshot, the private Step 1 Windows replay ZIP and SHA-256 sidecar in build/step1, the original comparison CSV in docs, and the retained publications. The verification environment uses pdfplumber and pypdfium2.
+
+```powershell
+python tools/sql_rebuild.py 4
+# Substitute the directory printed by the build.
+python tools/verify_rebuild.py build/sql-rebuild-EXAMPLE 4
+```
+
+The first command starts a fresh build, with each notebook and the panel builder in a separate Python process. Only after they all succeed does the report consume their generated results. Workers use the retained Windows hash seed and a restricted environment, block provider and raw file access, and record their selected inputs. These guards are regression checks for trusted project code. No production release is changed.
+
+The verifier checks the ten traces, frozen ZIP checksum, original publication hashes, verdicts, artifact inventory and panel manifest. It compares PDF text and rendered pages with the replay. Summary comparisons omit run provenance and panel manifest comparisons omit the write time. The historical provenance.json stays with the original publication. Inspect validation.json in the scratch directory. Differences from the published files are acceptable for migration parity only when they match the previously documented comparison and the fresh artifacts match the frozen replay. Do not promote scratch results based on this check alone.

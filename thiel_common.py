@@ -241,18 +241,12 @@ def fix_scale_errors(df: pd.DataFrame, thr: float = 2.5, tol: float = 1.0):
 
 
 # ------------------------------------------------------------------ Y Combinator
-YC_URL = "https://raw.githubusercontent.com/yc-oss/api/main/companies/all.json"
 _SEASON = {"Winter": 0, "Spring": 1, "Summer": 2, "Fall": 3}
 
 
 def yc_companies() -> pd.DataFrame:
-    cache = RAW / "yc_all.json"
-    if not cache.exists():
-        import requests
-        r = requests.get(YC_URL, timeout=120)
-        r.raise_for_status()
-        cache.write_bytes(r.content)
-    df = pd.DataFrame(json.loads(cache.read_text(encoding="utf-8")))
+    from research_data.market_reader import current
+    df = current().yc()
     m = df["batch"].fillna("").str.extract(r"(Winter|Spring|Summer|Fall)\s+(\d{4})")
     df["batch_year"] = pd.to_numeric(m[1], errors="coerce")
     df["batch_order"] = df["batch_year"] * 4 + m[0].map(_SEASON)
@@ -264,21 +258,10 @@ def yc_companies() -> pd.DataFrame:
 
 # ------------------------------------------------------------------ Census API
 def census_get(dataset: str, params: dict, name: str) -> pd.DataFrame:
-    """GET https://api.census.gov/data/{dataset} with the key from .env; cached as CSV.
-    Raises with the server's message (key redacted) if the query is rejected."""
-    cache = RAW / "census" / f"{name}.csv"
-    cache.parent.mkdir(parents=True, exist_ok=True)
     if SYNTHETIC:
         return _synthetic_census(name)
-    if not cache.exists():
-        import requests
-        key = _need("CENSUS_API_KEY")
-        r = requests.get(f"https://api.census.gov/data/{dataset}", params={**params, "key": key}, timeout=120)
-        if r.status_code != 200 or not r.text.startswith("["):
-            raise RuntimeError(f"Census {dataset}: HTTP {r.status_code}: {r.text.replace(key, '<KEY>')[:400]}")
-        rows = r.json()
-        pd.DataFrame(rows[1:], columns=rows[0]).to_csv(cache, index=False)
-    return pd.read_csv(cache, dtype=str)
+    from research_data.market_reader import current
+    return current().census(name)
 
 
 # ------------------------------------------------------------------ SEC: industry codes and annual financials
@@ -509,47 +492,20 @@ def _synthetic_fred(sid):
 
 # ------------------------------------------------------------------ prices
 def yahoo_close(ticker: str, adjusted: bool = True, start: str = "2010-01-01") -> pd.Series:
-    """Daily close from Yahoo Finance (yfinance). adjusted=True: dividends and splits reinvested
-    (total return); adjusted=False: split-adjusted close only. Cached as CSV; empty if Yahoo has none."""
-    safe = re.sub(r"[^A-Za-z0-9]", "_", ticker) + ("_tr" if adjusted else "_px") + ("" if start == "2010-01-01" else f"_from{start[:4]}")
-    cache = RAW / "prices" / f"yahoo_{safe}.csv"
-    cache.parent.mkdir(parents=True, exist_ok=True)
+    """Retained Yahoo series, split-adjusted or total return."""
     if SYNTHETIC:
         return _synthetic_px(ticker)
-    if not cache.exists():
-        import yfinance as yf
-        try:
-            df = yf.download(ticker, start=start, auto_adjust=adjusted, progress=False, threads=False)
-        except Exception:
-            df = None
-        if df is None or len(df) == 0:
-            pd.Series(dtype=float, name="close").to_csv(cache, index_label="date")
-        else:
-            c = df["Close"]
-            c = c.iloc[:, 0] if isinstance(c, pd.DataFrame) else c
-            c.rename("close").to_csv(cache, index_label="date")
-    d = pd.read_csv(cache, parse_dates=["date"], index_col="date")
-    return d["close"].dropna().rename(ticker) if len(d) else pd.Series(dtype=float, name=ticker)
+    from research_data.market_reader import current
+    if start != "2010-01-01":
+        raise LookupError("No sealed price series for this start date")
+    return current().close("yahoo_"+ticker+("_tr" if adjusted else "_px"), ticker)
 
 
 def stooq_close(symbol: str) -> pd.Series:
-    """Daily split-adjusted close from Stooq (keeps some delisted US tickers, e.g. 'twtr.us')."""
-    cache = RAW / "prices" / f"stooq_{symbol.replace('.', '_')}.csv"
-    cache.parent.mkdir(parents=True, exist_ok=True)
     if SYNTHETIC:
         return _synthetic_px(symbol)
-    if not cache.exists():
-        import requests
-        try:
-            r = requests.get(f"https://stooq.com/q/d/l/?s={symbol}&i=d", timeout=60)
-            ok = r.status_code == 200 and r.text.startswith("Date")
-        except Exception:
-            ok = False
-        cache.write_text(r.text if ok else "Date,Close\n")
-    d = pd.read_csv(cache)
-    if d.empty:
-        return pd.Series(dtype=float, name=symbol)
-    return pd.Series(d["Close"].values, index=pd.to_datetime(d["Date"]), name=symbol).dropna()
+    from research_data.market_reader import current
+    return current().close("stooq_"+symbol.replace(".", "_"), symbol)
 
 
 def _synthetic_px(t):
@@ -701,137 +657,46 @@ def _synthetic_census(name):
 
 
 # ------------------------------------------------------------------ H8: occupations (BLS OEWS, O*NET, AI exposure)
-def _ua() -> str:
-    """Browser-style User-Agent with the contact from SEC_USER_AGENT (BLS refuses anonymous scripts)."""
-    contact = load_env().get("SEC_USER_AGENT") or os.environ.get("SEC_USER_AGENT") or "research script"
-    return f"Mozilla/5.0 (compatible; academic research; {contact})"
-
-
-def _download(url: str, path: Path, what: str) -> bool:
-    """Download url to path once. Returns False (and prints a manual-download hint) on failure."""
-    if path.exists() and path.stat().st_size > 0:
-        return True
-    import requests
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        r = requests.get(url, headers={"User-Agent": _ua(), "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9"},
-                         timeout=120)
-    except Exception as e:
-        print(f"{what}: download failed ({type(e).__name__}).")
-        r = None
-    if r is not None and r.status_code == 200 and not r.content[:200].lstrip().lower().startswith((b"<!doctype", b"<html")):
-        path.write_bytes(r.content)
-        return True
-    code = r.status_code if r is not None else "no response"
-    if code in (200, 404):
-        print(f"{what}: not published yet (skipped)."); return False
-    print(f"{what}: could not download (HTTP {code}). If this keeps happening, open\n  {url}\n"
-          f"in a browser and save the file as\n  {path}")
-    return False
+def labor_series(sid: str) -> pd.Series:
+    if SYNTHETIC:
+        return _synthetic_fred(sid)
+    from research_data.labor_reader import current
+    return current().economy.series(sid)
 
 
 def oews_national(year: int) -> pd.DataFrame:
-    """BLS OEWS national estimates (May of `year`), detailed occupations only:
-    occ_code, title, emp, wage (annual mean wage). Empty frame if the year is not published."""
     if SYNTHETIC:
         return _synthetic_h8()["oews"].get(year, pd.DataFrame())
-    cache = RAW / "oews" / f"national_{year}.csv"
-    if not cache.exists():
-        import zipfile
-        yy = str(year)[2:]
-        z = RAW / "oews" / f"oesm{yy}nat.zip"
-        if not _download(f"https://www.bls.gov/oes/special-requests/oesm{yy}nat.zip", z, f"OEWS {year}"):
-            return pd.DataFrame()
-        if not zipfile.is_zipfile(z):
-            z.unlink(); print(f"OEWS {year}: the download was not a zip file (deleted); try again."); return pd.DataFrame()
-        with zipfile.ZipFile(z) as zf:
-            names = [n for n in zf.namelist() if re.search(r"nat.*\.xlsx?$", n.lower()) and "field" not in n.lower()]
-            if not names:
-                raise RuntimeError(f"OEWS {year}: no national spreadsheet in {z.name}: {zf.namelist()}")
-            with zf.open(sorted(names, key=len)[0]) as fh:
-                raw = pd.read_excel(fh, header=None, dtype=str)
-        hdr = next(i for i in range(min(15, len(raw))) if raw.iloc[i].astype(str).str.upper().eq("OCC_CODE").any())
-        df = raw.iloc[hdr + 1:].copy()
-        df.columns = raw.iloc[hdr].astype(str).str.upper().str.strip()
-        grp = "O_GROUP" if "O_GROUP" in df.columns else "OCC_GROUP"
-        df = df[df[grp].astype(str).str.lower().str.strip() == "detailed"]
-        out = pd.DataFrame({"occ_code": df.OCC_CODE.str.strip(), "title": df.OCC_TITLE.str.strip(),
-                            "emp": pd.to_numeric(df.TOT_EMP, errors="coerce"),
-                            "wage": pd.to_numeric(df.A_MEAN, errors="coerce")})
-        out.to_csv(cache, index=False)
-    return pd.read_csv(cache, dtype={"occ_code": str})
+    from research_data.labor_reader import current
+    return current().employment(year)
 
 
 def latest_oews_year(candidates=(2026, 2025, 2024, 2023)) -> int:
-    for y in candidates:
-        if not oews_national(y).empty:
-            return y
-    raise RuntimeError("No recent OEWS year could be loaded")
+    if SYNTHETIC:
+        return next(y for y in candidates if not oews_national(y).empty)
+    from research_data.labor_reader import current
+    return current().latest(candidates)
 
 
 def soc_crosswalk() -> pd.DataFrame:
-    """BLS 2010-to-2018 SOC crosswalk: columns soc2010, soc2018."""
     if SYNTHETIC:
         return _synthetic_h8()["xwalk"]
-    cache = RAW / "oews" / "soc_2010_2018.csv"
-    if not cache.exists():
-        f = RAW / "oews" / "soc_2010_to_2018_crosswalk.xlsx"
-        if not _download("https://www.bls.gov/soc/2018/soc_2010_to_2018_crosswalk.xlsx", f, "SOC crosswalk"):
-            return pd.DataFrame(columns=["soc2010", "soc2018"])
-        raw = pd.read_excel(f, header=None, dtype=str)
-        hdr = next(i for i in range(30) if raw.iloc[i].astype(str).str.contains("2010 SOC Code", case=False).any())
-        cols = raw.iloc[hdr].astype(str).str.strip()
-        c10 = next(i for i, c in enumerate(cols) if re.search("2010 SOC Code", c, re.I))
-        c18 = next(i for i, c in enumerate(cols) if re.search("2018 SOC Code", c, re.I))
-        x = raw.iloc[hdr + 1:, [c10, c18]].dropna()
-        x.columns = ["soc2010", "soc2018"]
-        x = x[x.soc2010.str.match(r"^\d\d-\d{4}$") & x.soc2018.str.match(r"^\d\d-\d{4}$")]
-        x.to_csv(cache, index=False)
-    return pd.read_csv(cache, dtype=str)
-
-
-ONET_VERSIONS = ("30_1", "30_0", "29_3", "29_2", "29_1", "29_0", "28_3")
+    from research_data.labor_reader import current
+    return current().crosswalk()
 
 
 def onet_scores() -> pd.DataFrame:
-    """O*NET task measures by 6-digit SOC 2018 code (mean over O*NET-SOC detail codes):
-    computer = importance of 'Working with Computers' (1-5),
-    automation = 'Degree of Automation' (1-5), repetitive = 'Importance of Repeating Same Tasks' (1-5)."""
     if SYNTHETIC:
         return _synthetic_h8()["onet"]
-    cache = RAW / "onet" / "onet_scores.csv"
-    if not cache.exists():
-        got = {}
-        for fname in ("Work Activities", "Work Context"):
-            for v in ONET_VERSIONS:
-                p = RAW / "onet" / f"{fname} {v}.txt"
-                url = f"https://www.onetcenter.org/dl_files/database/db_{v}_text/{fname.replace(' ', '%20')}.txt"
-                if p.exists() or _download(url, p, f"O*NET {v} {fname}"):
-                    got[fname] = pd.read_csv(p, sep="\t", dtype=str); break
-        if len(got) < 2:
-            raise RuntimeError("O*NET files could not be downloaded; see the messages above")
-        rows = []
-        for fname, pat, scale, name in [("Work Activities", r"with computers", "IM", "computer"),
-                                        ("Work Context", r"degree of automation", "CX", "automation"),
-                                        ("Work Context", r"repeating same tasks", "CX", "repetitive")]:
-            d = got[fname]
-            d = d[d["Element Name"].str.contains(pat, case=False, regex=True) & (d["Scale ID"] == scale)]
-            rows.append(pd.DataFrame({"soc": d["O*NET-SOC Code"].str[:7], "var": name,
-                                      "value": pd.to_numeric(d["Data Value"], errors="coerce")}))
-        s = pd.concat(rows).groupby(["soc", "var"]).value.mean().unstack()
-        s.to_csv(cache)
-    return pd.read_csv(cache, dtype={"soc": str}).set_index("soc")
+    from research_data.labor_reader import current
+    return current().onet()
 
 
 def aioe_scores() -> pd.Series:
-    """Felten, Raj and Seamans (2021) AI Occupational Exposure by SOC 2010 code (GitHub data appendix)."""
     if SYNTHETIC:
         return _synthetic_h8()["aioe"]
-    f = RAW / "aioe" / "AIOE_DataAppendix.xlsx"
-    if not _download("https://raw.githubusercontent.com/AIOE-Data/AIOE/main/AIOE_DataAppendix.xlsx", f, "AIOE"):
-        return pd.Series(dtype=float)
-    d = pd.read_excel(f, sheet_name="Appendix A", dtype={"SOC Code": str})
-    return d.set_index("SOC Code")["AIOE"].astype(float)
+    from research_data.labor_reader import current
+    return current().exposure()
 
 
 def soc_groups(codes2010, codes2018, xwalk: pd.DataFrame) -> tuple[dict, dict]:

@@ -38,13 +38,13 @@ Python 3.11+.
 python -m venv .venv
 .venv\Scripts\activate          # Windows; use `source .venv/bin/activate` elsewhere
 pip install -r requirements.txt
+pip install -r requirements-sql.txt
 ```
 
-Create a `.env` file in the repo folder or any folder above it:
+Configure [the local research database](research_data/README.md) before running H1–H8. Only legacy acquisition paths need provider credentials. If needed for those paths, create a private `.env` file:
 
 ```
 SEC_USER_AGENT=Your Name you@example.com   # SEC requires a contact; also sent to BLS
-CENSUS_API_KEY=...                         # https://api.census.gov/data/key_signup.html
 FRED_API_KEY=...                           # https://fred.stlouisfed.org/docs/api/api_key.html
 ```
 
@@ -62,9 +62,9 @@ Then rebuild the report:
 python findings_report.py
 ```
 
-H6 reads a sealed [SQL Server economic snapshot](research_data/README.md). Set `THIEL_SQL_SNAPSHOT` to pin its ID or omit it to select the latest economic snapshot at notebook startup. Missing SQL data stops the run. H1, H2, H3, H5 and H7 read SEC frames and industry codes from SQL Server by default. Set `THIEL_SQL_SNAPSHOT=2` before starting the kernel to reproduce the combined economic and SEC snapshot. Other providers still use the private `data/raw/` cache and may fetch missing inputs.
+H1 through H8 use [sealed SQL Server inputs](research_data/README.md). Set `THIEL_SQL_SNAPSHOT=4` before starting a notebook kernel to pin the combined economic, SEC, market and labor data. The readers default to their latest available sealed snapshot.
 
-To exercise the code without network access or keys, set `THIEL_SYNTHETIC=1`. The notebooks then run on generated data; the results are meaningless and are for testing only.
+`THIEL_SYNTHETIC=1` is for testing only. Some inputs, including the YC directory and reference series, still require SQL Server.
 
 ## Ask Zero to One (in development)
 

@@ -67,14 +67,14 @@ def replay():
         shutil.copy2(ROOT / file, base)
     for folder in ("reference", "data/raw", "notebooks"):
         shutil.copytree(ROOT / folder, base / folder)
-    # This tool measures legacy cache reads. Keep its pre-SQL H6 isolated from
-    # the active notebook, which is verified separately by verify_h6.py.
-    name = "notebooks/06_H6_stagnation.ipynb"
-    with ZipFile(ROOT / "build/step1/final-retained.zip") as archive:
-        original = archive.read(name)
-    if hashlib.sha256(original).hexdigest() != "aac0796cf4070054e6b561b29c7a86e3e1e05c3b98157dfacb22a653b22a8305":
-        raise ValueError("Unexpected legacy H6 notebook")
-    (base / name).write_bytes(original)
+    # Replay the frozen helpers and notebooks so SQL cutovers cannot alter legacy reads.
+    archive_path = ROOT / "build/step1/final-retained.zip"
+    expected = archive_path.with_suffix(".sha256").read_text().split()[0]
+    if hashlib.sha256(archive_path.read_bytes()).hexdigest() != expected:
+        raise ValueError("Legacy archive changed")
+    with ZipFile(archive_path) as archive:
+        for path in [base/"thiel_common.py", *sorted((base/"notebooks").glob("*.ipynb"))]:
+            path.write_bytes(archive.read(path.relative_to(base).as_posix()))
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         "PATH", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA",
         "APPDATA", "WINDIR", "HOME", "COMSPEC", "SYSTEMDRIVE"}}
