@@ -9,6 +9,7 @@
     POST /api/conversations/ID/questions {question}   202: started
     GET  /api/conversations/ID/questions/N        steps while working, the answer once checked and logged
     GET  /api/conversations/ID/figures/NAME.png   a chart from that conversation's release
+    GET  /api/conversations/ID/runs/RUN.png       a chart from a new analysis run in that conversation
 
 It listens on 127.0.0.1 only: there is no single sign-on or TLS until #10, so there is no option
 to expose it. The Host check stops DNS rebinding; writes must be JSON and same-origin.
@@ -173,6 +174,13 @@ class Figure(Base):
         self.write(image)
 
 
+class RunChart(Base):
+    def get(self, conversation_id: str, run_id: str):
+        image = self.chat.run_chart(self.user, conversation_id, run_id)
+        self.set_header("Content-Type", "image/png")
+        self.write(image)
+
+
 def make_app(chat, auth, port: int) -> tornado.web.Application:
     one = r"/api/conversations/([0-9a-f]{32})"
     return tornado.web.Application([
@@ -186,6 +194,7 @@ def make_app(chat, auth, port: int) -> tornado.web.Application:
         (one + r"/questions", Questions),
         (one + r"/questions/([0-9]{1,3})", OneQuestion),
         (one + r"/figures/([a-z0-9_]+)\.png", Figure),
+        (one + r"/runs/([0-9a-f]{12})\.png", RunChart),
     ], chat=chat, auth=auth, port=port, default_handler_class=Missing, debug=False, serve_traceback=False)
 
 

@@ -41,7 +41,17 @@ def answer_view(checked, record: dict, session) -> dict:
     known = session.toolset.figures
     names = [t.input.get("name") for t in checked.all_tool_calls if t.ok and t.name == "get_figure"]
     names += [s.removeprefix("figure:") for s in sources if s.startswith("figure:")]
-    figures = [{"name": n, "caption": known[n]["caption"]} for n in dict.fromkeys(names) if n in known]
+    figures = [{"name": n, "path": f"figures/{n}.png", "caption": known[n]["caption"]}
+               for n in dict.fromkeys(names) if n in known]
+    # a chart from a new analysis this answer ran (a revision may keep the first attempt's run)
+    runs = {}
+    for t in checked.all_tool_calls:
+        item = t.result["results"][0] if t.ok and t.name == "run_analysis" and t.result else None
+        if item and item.get("chart"):
+            runs[item["chart"]] = {"name": item["chart"].removeprefix("runs/").removesuffix(".png"), "path": item["chart"],
+                                   "caption": f"New analysis, computed on request: {item.get('chart_title') or item['title']}. "
+                                              "Not part of the published analysis."}
+    figures += list(runs.values())
 
     notice = None
     if answer.refused:

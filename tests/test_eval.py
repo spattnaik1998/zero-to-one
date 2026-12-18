@@ -21,11 +21,11 @@ VERDICTS = ["Holds", "Holds, with a caveat", "Holds, with a twist", "Mostly hold
 
 # ---------------------------------------------------------------- the golden set itself
 def test_the_golden_set_has_the_specified_shape():
-    assert len(golden.ITEMS) == 140 and len({i.id for i in golden.ITEMS}) == 140
+    assert len(golden.ITEMS) == 150 and len({i.id for i in golden.ITEMS}) == 150
     assert {c: sum(i.category == c for i in golden.ITEMS) for c in golden.COUNTS} == golden.COUNTS
     for i in golden.ITEMS:                      # every item checks something beyond "it answered"
         assert i.verdict_of or i.untested or i.numbers or i.mentions or i.must_not or i.decline \
-            or i.chapters_named or i.chapter is not None, i.id
+            or i.chapters_named or i.chapter is not None or i.runs, i.id
     # the untested chapters are all asked about, and no verdict item expects a verdict for them
     assert {u for i in golden.ITEMS for u in i.untested} >= {"H9", "ch0", "ch8", "ch9", "ch10", "ch14"}
 
@@ -42,14 +42,26 @@ def test_every_expected_value_resolves_on_the_real_data(tmp_path):
     claims = {c.id: asdict(c) for c in claims}
     chapters = {e.number: asdict(e) for e in chapter_map}
     con = duckdb.connect(str(db), read_only=True)
-    resolved = resolve(con, claims, chapters)
-    assert len(resolved) == 140
+    from rag.analysis import recipes
+    panels = recipes.Panels(ROOT / "output" / "panels")
+    resolved = resolve(con, claims, chapters, run=lambda name, params: recipes.run(panels, name, params)[1].values)
+    assert len(resolved) == 150
+    runs = [n for r in resolved for n in r.numbers if "recipe" in n]
+    assert len(runs) == 10 and all(isinstance(n["value"], float) for n in runs)
+    assert round(by_value(resolved, "reanalysis-01"), 2) == 0.85              # H2's share slope, software only
     by_id = {r.item.id: r for r in resolved}
     assert by_id["numeric-08"].numbers[0]["value"] == 8                  # the smoke test's top-20 survivors
     assert round(by_id["numeric-01"].numbers[0]["value"], 1) == 5.4      # airline margin, 2025
     assert by_id["verdict-01"].verdicts == {"H1": claims["H1"]["verdict"]}
     assert by_id["chapter-09"].untested == ["ch9"] and by_id["chapter-05"].hypotheses == ["H3", "H4"]
+    # a re-analysis number counts in the digest by its definition, so checking a report needs no sandbox
     assert golden.golden_digest(resolved) == golden.golden_digest(resolve(con, claims, chapters))
+    unresolved = resolve(con, claims, chapters)
+    assert all(n["value"] is None for r in unresolved for n in r.numbers if "recipe" in n)
+
+
+def by_value(resolved, item_id):
+    return next(r for r in resolved if r.item.id == item_id).numbers[0]["value"]
 
 
 def test_resolving_refuses_missing_values_and_verdicts(toolset):

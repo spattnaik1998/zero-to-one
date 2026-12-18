@@ -64,10 +64,13 @@ SEC_FRAMES = "https://data.sec.gov/api/xbrl/frames/{tax}/{tag}/{unit}/{period}.j
 def sec_frame(tag: str, period: str, tax: str = "us-gaap", unit: str = "USD") -> pd.DataFrame:
     """One XBRL frame: every filer's value of `tag` for `period` (e.g. 'CY2014Q2I' or 'CY2014').
     Returns columns cik, entityName, end, val, accn. Empty frame if SEC has none."""
-    cache = RAW / "sec" / f"{tax}_{tag}_{unit}_{period}.json"
-    cache.parent.mkdir(parents=True, exist_ok=True)
     if SYNTHETIC:
         return _synthetic_frame(tag, period)
+    if os.environ.get("THIEL_SEC_LEGACY") != "1":
+        from research_data.sec_reader import current
+        return current().frame(tag, period, tax, unit)
+    cache = RAW / "sec" / f"{tax}_{tag}_{unit}_{period}.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
     if not cache.exists():
         import requests
         ua = _need("SEC_USER_AGENT")
@@ -288,6 +291,9 @@ def sec_sic(quarters=("2013q1", "2017q1", "2021q1", "2025q1")) -> pd.Series:
     in several."""
     if SYNTHETIC:
         return _synthetic_sic()
+    if os.environ.get("THIEL_SEC_LEGACY") != "1":
+        from research_data.sec_reader import current
+        return current().sic(quarters)
     import io, zipfile
     parts = []
     for q in quarters:
@@ -325,11 +331,12 @@ def annual_financials(years) -> pd.DataFrame:
     return df[df.revenue > 0]
 
 
-def financial_panel(years, sic=None) -> pd.DataFrame:
+def financial_panel(years, sic=None, raw=None) -> pd.DataFrame:
     """Cleaned non-financial firm-year panel used from H2 on: numeric columns, SIC codes, revenue >= $10m,
     revenue scale errors dropped, operating margin within +/-100%, ROA within +/-100% (else NaN).
-    Predecessor CIKs are re-keyed to their successors (Google -> Alphabet etc.)."""
-    fin = annual_financials(years)
+    Predecessor CIKs are re-keyed to their successors (Google -> Alphabet etc.).
+    `raw`: annual_financials(years) already loaded (the re-analysis recipes pass the released panel)."""
+    fin = annual_financials(years) if raw is None else raw.copy()
     for c in ["revenue", "op_income", "net_income", "assets"]:
         fin[c] = pd.to_numeric(fin[c], errors="coerce").astype(float)
     fin["year"] = fin["year"].astype(int)

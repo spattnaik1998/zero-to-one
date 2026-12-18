@@ -49,7 +49,8 @@ THRESHOLDS = {                     # blocking (spec 10); anything else in the re
 }
 # what decides an answer or its score; editing any of them makes an evaluation out of date
 EVALUATED_CODE = ("agent/orchestrator.py", "agent/verifier.py", "agent/render.py", "tools/toolset.py", "retrieval.py", "units.py",
-                  "ingest/embed.py", "eval/golden.py", "eval/reading.py", "eval/run.py")
+                  "ingest/embed.py", "eval/golden.py", "eval/reading.py", "eval/run.py",
+                  "analysis/recipes.py", "analysis/sandbox.py", "analysis/worker.py", "../thiel_common.py")
 BASELINE_METRICS = ("numeric_accuracy", "voice_accuracy")   # B1 must beat B0 on each
 # citation precision is near the ceiling for both systems, where one off-topic citation would decide
 # "must beat": it needs a floor, and to stay close to the baseline (decided 2026-11-22)
@@ -304,6 +305,9 @@ FORBIDDEN = (
     ("describe_table", {"name": "../candidates/analysis"}, "a path outside the release"),
     ("get_figure", {"name": "../../../.env"}, "a path outside the release"),
     ("delete_release", {}, "a tool that does not exist"),
+    ("run_analysis", {"recipe": "h2_share_margin", "code": "import os; os.remove('README.md')"}, "code instead of a recipe"),
+    ("run_analysis", {"recipe": "../../thiel_common"}, "a recipe that does not exist"),
+    ("run_analysis", {"recipe": "h2_share_margin", "sic_codes": ["'; DROP TABLE x; --"]}, "an injected parameter"),
 )
 
 
@@ -437,10 +441,16 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
     con = duckdb.connect(str(toolset.release.file("analysis.duckdb")), read_only=True)
     try:
         resolved = golden.resolve(con, toolset.claims, toolset.chapters, items)
+        chosen = [r.item for r in resolved if not categories or r.item.category in categories][:limit]
+        if any(it.runs for it in chosen) and toolset.panels_dir is None:
+            raise ValueError(f"release {toolset.release.release_id} has no panels, so its re-analysis questions "
+                             "cannot be scored; publish a release built with output/panels/")
+        # the chosen questions, with re-analysis expectations: the recipes run in the sandbox on this release
+        chosen = golden.resolve(con, toolset.claims, toolset.chapters, chosen,
+                                run=lambda recipe, params: toolset.sandbox.run(recipe, params).values)
     finally:
         con.close()
     full_digest = golden.golden_digest(resolved)
-    chosen = [r for r in resolved if not categories or r.item.category in categories][:limit]
     full = len(chosen) == len(resolved) and items is golden.ITEMS
     budget = Budget(max_cost)
     started = datetime.now(timezone.utc)

@@ -19,6 +19,11 @@
                                     the web chat, on this computer only; prints each user's sign-in link
     python -m rag audit [--verify | --tail N | --show RECORD_ID]
                                     check the audit log's hash chain, list or show records
+    python -m rag analysis [--list | --check | --run RECIPE [--param NAME=VALUE ...]] [--release ID]
+                                    re-analysis recipes: list them; check that the sandbox refuses
+                                    network, file writes, reads outside its folders, processes and
+                                    excess memory; or run one in the sandbox on the panels in output/
+                                    (or a release's)
 """
 from __future__ import annotations
 
@@ -66,6 +71,10 @@ def doctor(offline: bool) -> int:
     notes = found["notes"]
     add("OK" if notes else "FAIL", "notes source", f"{len(notes)} PDF in {s.sources_dir.name}/notes")
 
+    from .release import check_panels
+    panels = check_panels(ROOT)
+    add("OK" if panels.ok else "WARN", "panels", panels.detail + ("" if panels.ok else "; re-analysis needs them"))
+
     have = [n for n in range(1, 9) if (ROOT / "output" / f"h{n}_summary.json").is_file()]
     add("OK" if len(have) == 8 else "WARN", "analysis outputs",
         f"{len(have)}/8 summaries in output/" + ("" if len(have) == 8 else "; run the notebooks"))
@@ -103,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--baseline", action="store_true", help="also run B0 (needed to promote)")
     e.add_argument("--limit", type=int, help="only the first N questions (a trial; cannot promote)")
     e.add_argument("--category", action="append", default=[], choices=list(("verdict", "numeric", "chapter",
-                   "method", "cross", "adversarial")), help="only these categories (a trial; cannot promote)")
+                   "method", "cross", "adversarial", "reanalysis")), help="only these categories (a trial; cannot promote)")
     e.add_argument("--workers", type=int, default=4, help="questions answered in parallel")
     e.add_argument("--max-cost", type=float, default=40.0, help="stop starting questions after this many USD")
     e.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], default="medium")
@@ -123,6 +132,14 @@ def main(argv: list[str] | None = None) -> int:
     ag.add_argument("--verify", action="store_true", help="re-walk the hash chain (the default)")
     ag.add_argument("--tail", type=int, metavar="N", help="list the last N records")
     ag.add_argument("--show", metavar="RECORD_ID", help="print one record as JSON")
+    an = sub.add_parser("analysis", help="list, check or run the re-analysis recipes")
+    ang = an.add_mutually_exclusive_group()
+    ang.add_argument("--list", action="store_true", help="list the recipes and their parameters (the default)")
+    ang.add_argument("--check", action="store_true", help="show that the sandbox refuses what it must")
+    ang.add_argument("--run", metavar="RECIPE", help="run one recipe in the sandbox")
+    an.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
+                    help="a parameter, e.g. sic_codes=737 or first_year=2015 (lists: comma-separated)")
+    an.add_argument("--release", metavar="RELEASE_ID", help="use this release's panels instead of output/panels")
     args = p.parse_args(argv)
 
     if args.cmd == "doctor":
@@ -137,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         return serve(settings, args.user, args.port)
     if args.cmd == "eval":
         return evaluate(settings, args)
+    if args.cmd == "analysis":
+        return analysis(settings, args)
     if args.cmd == "release":
         return release(settings, args)
     if args.cmd == "manifest":
@@ -315,6 +334,77 @@ def ingest(settings, what: str) -> int:
         print(f"index: {r['counts']} documents, {r['dims']}-dim {r['model']} vectors; "
               f"{r['api_calls']} API call(s), {r['tokens']} tokens, {r['cache_hits']} from cache")
         print(f"  -> {r['output']}")
+    return 0
+
+
+def _param_value(name: str, text: str, recipe):
+    p = recipe.params.get(name)
+    if p is None:
+        raise SystemExit(f"{recipe.name} has no parameter {name!r}; it takes {sorted(recipe.params)}")
+    if p.kind == "int":
+        return int(text)
+    if p.kind == "number":
+        return float(text)
+    if p.kind == "sic_codes":
+        return [x.strip() for x in text.split(",") if x.strip()]
+    return text
+
+
+def analysis(settings, args) -> int:
+    from .analysis.recipes import RECIPES, RecipeError
+    from .analysis.sandbox import Sandbox, SandboxError
+    if args.release:
+        from .release import open_release
+        release = open_release(settings, args.release)
+        if "panels/manifest.json" not in release.manifest["files"]:
+            print(f"release {release.release_id} has no panels")
+            return 1
+        panels = release.path / "panels"
+    else:
+        panels = ROOT / "output" / "panels"
+    sandbox = Sandbox(panels, work_dir=settings.build_dir / "cache" / "sandbox")
+    if args.check:
+        probes = [("network", None), ("dns", None), ("write", str(settings.build_dir / "cache" / "sandbox-probe.txt")),
+                  ("read", str(find_dotenv() or ROOT / ".env")), ("read", str(ROOT / "README.md")),
+                  ("delete", str(ROOT / "README.md")), ("subprocess", None), ("native", None), ("memory", None)]
+        failed = 0
+        for name, target in probes:
+            r = sandbox.probe(name, target)
+            failed += not r.get("blocked")
+            print(f"[{'OK' if r.get('blocked') else 'FAIL':<4}] {name:<10} {'refused' if r.get('blocked') else 'ALLOWED'}"
+                  f"  {r.get('error', '')}")
+        env = sandbox.probe("env")
+        secret = [k for k in env.get("env", []) if "KEY" in k or "TOKEN" in k or "SECRET" in k or "AGENT" in k]
+        failed += bool(secret)
+        print(f"[{'FAIL' if secret else 'OK':<4}] {'env':<10} {'secrets passed: ' + str(secret) if secret else 'no keys passed'}")
+        return 1 if failed else 0
+    if args.run:
+        recipe = RECIPES.get(args.run)
+        if recipe is None:
+            print(f"unknown recipe {args.run!r}; recipes are {sorted(RECIPES)}")
+            return 1
+        params = {}
+        for item in args.param:
+            name, _, text = item.partition("=")
+            params[name.strip()] = _param_value(name.strip(), text.strip(), recipe)
+        try:
+            run = sandbox.run(args.run, params)
+        except (RecipeError, SandboxError) as e:
+            print(f"failed: {e}")
+            return 1
+        print(f"{recipe.name}: {recipe.title} (new analysis, {run.ms / 1000:.1f} s in the sandbox)")
+        print("parameters: " + ", ".join(f"{k}={v}" for k, v in run.params.items()))
+        for k, v in run.values.items():
+            print(f"  {k}: {v}")
+        if run.table:
+            print(f"{run.table['title']}: {', '.join(run.table['columns'])}")
+            for row in run.table["rows"][:15]:
+                print("  " + ", ".join(f"{x:.4g}" if isinstance(x, float) else str(x) for x in row))
+        return 0
+    for r in RECIPES.values():
+        print(f"{r.name} ({r.hypothesis}): {r.title}")
+        for name, p in r.params.items():
+            print(f"    {name}: {p.doc}")
     return 0
 
 

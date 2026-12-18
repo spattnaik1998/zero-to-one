@@ -8,3 +8,6 @@
 *.xlsx binary
 *.zip  binary
 *.tgz  binary
+*.gz   binary
+# the panels are hashed byte for byte by the release gate
+output/panels/* binary

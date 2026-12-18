@@ -1,0 +1,101 @@
+{
+  "series_observation": {
+    "series_id": "varchar(80)",
+    "observed_on": "date",
+    "frequency": "varchar(16)?",
+    "adjustment": "varchar(32)?",
+    "unit": "nvarchar(100)?",
+    "value_token": "nvarchar(128)",
+    "amount": "decimal(38,18)?",
+    "missing_reason": "nvarchar(100)?"
+  },
+  "sec_fact": {
+    "cik": "bigint",
+    "company_name": "nvarchar(1024)?",
+    "accession": "varchar(32)",
+    "taxonomy": "varchar(40)",
+    "tag": "varchar(150)",
+    "frame_code": "varchar(20)",
+    "unit": "varchar(40)",
+    "period_start": "date?",
+    "period_end": "date",
+    "location_code": "varchar(30)?",
+    "value_token": "nvarchar(128)",
+    "amount": "decimal(38,10)"
+  },
+  "sec_industry": {
+    "cik": "bigint",
+    "company_name": "nvarchar(1024)?",
+    "filing_quarter": "char(6)",
+    "sic": "varchar(4)?"
+  },
+  "census_cell": {
+    "survey_year": "smallint",
+    "geography": "varchar(40)",
+    "naics_edition": "smallint",
+    "industry_code": "varchar(30)",
+    "industry_label": "nvarchar(1024)?",
+    "concentration_code": "varchar(30)?",
+    "concentration_label": "nvarchar(512)?",
+    "variable": "varchar(40)",
+    "value_token": "nvarchar(128)?",
+    "amount": "decimal(38,10)?",
+    "suppression_code": "varchar(40)?"
+  },
+  "price": {
+    "symbol": "varchar(40)",
+    "traded_on": "date",
+    "price_basis": "varchar(20)",
+    "currency": "char(3)?",
+    "close_token": "nvarchar(100)",
+    "close_price": "decimal(38,20)?",
+    "reference_note": "nvarchar(2000)?"
+  },
+  "yc_company": {
+    "yc_id": "bigint",
+    "company_name": "nvarchar(512)",
+    "batch": "nvarchar(128)?",
+    "team_size": "int?",
+    "top_company": "bit?",
+    "company_status": "nvarchar(80)?",
+    "industry": "nvarchar(512)?",
+    "launched_epoch": "bigint?"
+  },
+  "ipo_stat": {
+    "table_code": "varchar(20)",
+    "cohort_year": "smallint?",
+    "profitability": "nvarchar(80)?",
+    "sales_group": "nvarchar(120)?",
+    "measure": "varchar(80)",
+    "amount": "decimal(38,12)?",
+    "unit": "varchar(40)"
+  },
+  "energy": {
+    "country": "nvarchar(180)",
+    "iso_code": "varchar(24)?",
+    "calendar_year": "smallint",
+    "solar_electricity": "decimal(38,15)?",
+    "solar_share_elec": "decimal(38,15)?"
+  },
+  "employment": {
+    "survey_year": "smallint",
+    "soc_edition": "smallint",
+    "soc": "varchar(20)",
+    "title": "nvarchar(512)?",
+    "employment": "bigint?",
+    "annual_wage": "decimal(20,4)?"
+  },
+  "soc_link": {
+    "soc2010": "varchar(20)",
+    "soc2018": "varchar(20)"
+  },
+  "occupation_score": {
+    "soc": "varchar(20)",
+    "dimension": "varchar(40)",
+    "score": "decimal(30,20)?"
+  },
+  "ai_exposure": {
+    "soc": "varchar(20)",
+    "score": "decimal(30,20)?"
+  }
+}

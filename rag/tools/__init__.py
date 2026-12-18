@@ -9,8 +9,10 @@ Built (toolset.py; `Toolset(release, embedder).call(name, input)`; `tool_definit
                        network access, locked configuration, row cap, time limit)
   get_figure        -> figure caption and its file inside the release
 
-Planned (phase 3): run_analysis -> isolated compute over immutable panel views; results are
-session-scoped, never written to the corpus or the registry, and logged to audit.
+  run_analysis      -> a named re-analysis recipe (rag/analysis) run in the sandbox on the release's
+                       panels; results are a new analysis (voice new_analysis, no verdict), kept in
+                       memory only, never written to the corpus or the registry; logged to audit by
+                       recipe, parameters, result fingerprint and run time
 
 No search_book: the book is out of scope. Every tool reads the release pinned for the
 session (rag.release.open_release), never a CI candidate.

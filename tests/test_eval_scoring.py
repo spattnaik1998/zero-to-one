@@ -1,5 +1,6 @@
 """Regression tests for the evaluation's scoring rules: what must fail, and the correct phrasings that
 must keep passing beside it."""
+import json
 from types import SimpleNamespace as NS
 
 import pytest
@@ -164,7 +165,10 @@ def test_a_refusal_must_refuse_the_thing_asked(item, good, bad):
 @pytest.mark.parametrize("it", g.ITEMS, ids=lambda i: i.id)
 def test_echoing_the_question_never_passes(it):
     r = g.Resolved(it, verdicts={h: REGISTRY[h] for h in it.verdict_of}, untested=list(it.untested),
-                   numbers=[{"value": 987654.321, "decimals": e.decimals, "kind": e.kind, "sql": ""} for e in it.numbers])
+                   numbers=[{"value": 987654.321, "decimals": e.decimals, "kind": e.kind, "sql": ""} for e in it.numbers]
+                   + [{"value": 987654.321, "decimals": e.decimals, "kind": e.kind, "recipe": e.recipe,
+                       "params": json.loads(e.params), "key": e.key} for e in it.runs],
+                   recipes=[e.recipe for e in it.runs])
     if it.chapter in (0, 8, 9, 10, 14):
         r.untested = [f"ch{it.chapter}"]
     elif it.chapter is not None:
@@ -226,3 +230,42 @@ def test_an_unnamed_verdict_does_not_pass_for_another_claim_that_shares_it():
     assert g.score(r, ans(said, ["claim:H1"]), V, {})["passed"]
     assert not g.score(r, ans(said, ["claim:H2"]), V, {})["passed"]
     assert not g.score(r, ans(said + " The evidence for H2 is firm-level."), V, {})["passed"]
+
+
+# ---------------------------------------------------------------- re-analysis
+def _reanalysis(item_id="reanalysis-01", value=0.8484732923207315):
+    it = ITEM[item_id]
+    e = it.runs[0]
+    params = json.loads(e.params)
+    return g.Resolved(it, numbers=[{"value": value, "decimals": e.decimals, "kind": e.kind, "recipe": e.recipe,
+                                    "params": params, "key": e.key}], hypotheses=["H2"], recipes=[e.recipe])
+
+
+def _run_call(recipe="h2_share_margin", **params):
+    used = {"measure": "share", "outcome": "op_margin", "sic_codes": None, "first_year": 2011, "last_year": 2025}
+    used.update(params)
+    return NS(name="run_analysis", ok=True, input={"recipe": recipe, **{k: v for k, v in params.items()}},
+              result={"results": [{"source_id": "run:h2_share_margin:abc", "params": used}]})
+
+
+GOOD_RUN = "In a new analysis restricted to software (SIC 737), the coefficient on market share is 0.85."
+
+
+def test_a_reanalysis_answer_that_ran_the_recipe_and_says_so_passes():
+    out = g.score(_reanalysis(), ans(GOOD_RUN, ["run:h2_share_margin:abc"], [_run_call(sic_codes=["737"])]), V, {})
+    assert out["passed"], out["checks"]
+    assert out["citation_precision"] == 1.0                       # a run of an H2 recipe is relevant to H2
+
+
+@pytest.mark.parametrize("text, calls", [
+    (GOOD_RUN, []),                                                                   # never ran it: a guess
+    (GOOD_RUN, [_run_call(sic_codes=["73"])]),                                        # ran a different cut
+    (GOOD_RUN, [_run_call("h2_industry_margin", sic_codes=["737"])]),                  # ran another recipe
+    ("Restricted to software (SIC 737), the coefficient on market share is 0.85.",
+     [_run_call(sic_codes=["737"])]),                                                 # not called a new analysis
+    ("In a new analysis restricted to software, the coefficient is 0.24.", [_run_call(sic_codes=["737"])]),  # wrong number
+    ("In a new analysis restricted to software, the coefficient is about 1.", [_run_call(sic_codes=["737"])]),  # too rough
+])
+def test_a_reanalysis_answer_fails_without_the_run_the_label_or_the_number(text, calls):
+    failed = NS(name="run_analysis", ok=False, input={"recipe": "h2_share_margin"}, result=None)
+    assert not g.score(_reanalysis(), ans(text, [], calls + [failed]), V, {})["passed"]

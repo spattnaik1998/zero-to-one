@@ -1,0 +1,52 @@
+{
+ "years": [
+  2011,
+  2025
+ ],
+ "synthetic": false,
+ "written_utc": "2026-11-25T02:33:35+00:00",
+ "files": {
+  "float_panel.csv.gz": {
+   "sha256": "4b4d619052f3fa15e251c865cd5d4372a9bd0af8f58ac9864f1dca61e6feb5d7",
+   "rows": 80114,
+   "columns": [
+    "cik",
+    "entityName",
+    "year",
+    "end",
+    "val"
+   ]
+  },
+  "financials.csv.gz": {
+   "sha256": "839e93ca4eb3beb5221b80ccf1a30755d137f817ac446166b0fc3ed092f4efbc",
+   "rows": 77916,
+   "columns": [
+    "cik",
+    "entityName",
+    "year",
+    "revenue",
+    "op_income",
+    "net_income",
+    "assets"
+   ]
+  },
+  "sic_codes.csv.gz": {
+   "sha256": "d1b5fd30ab43cb9bd30ee40d81470150e1c45d2535c299af01e783610e01f20e",
+   "rows": 11031,
+   "columns": [
+    "cik",
+    "sic"
+   ]
+  },
+  "expense_tags.csv.gz": {
+   "sha256": "7bab52443a95cef7379c2ae25274d2a69ba4462e2eb2e9bfbf9fae44e39f0029",
+   "rows": 42407,
+   "columns": [
+    "cik",
+    "year",
+    "sm",
+    "rd"
+   ]
+  }
+ }
+}

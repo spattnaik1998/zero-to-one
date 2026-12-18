@@ -15,6 +15,12 @@ query_table is the only tool that takes free-form input. Its guards, all of whic
   - memory, thread and time limits, with DuckDB's temporary files kept outside the release
     (spill files inside it would make the release fail its integrity check);
   - a row cap, fetched without rewriting the query so its ORDER BY holds.
+
+run_analysis is the only tool that computes. The model picks a named recipe and its parameters
+(rag/analysis/recipes.py), never code; the recipe runs in the sandbox (rag/analysis/sandbox.py) on
+the release's panels, and its results belong to this process alone, kept in memory, never written
+to the corpus or the registry. They come back in the voice "new_analysis": a new analysis, which
+has no verdict.
 """
 from __future__ import annotations
 
@@ -23,11 +29,13 @@ import hashlib
 import json
 import math
 import threading
+from collections import OrderedDict
 from decimal import Decimal
 from pathlib import Path
 
 import duckdb
 
+from ..analysis.recipes import RECIPES, Param, RecipeError
 from ..ingest.index import read_jsonl
 from ..release import Release
 from ..retrieval import HybridIndex
@@ -147,8 +155,14 @@ def check_sql(sql: str, allowed_tables: set[str]) -> None:
             raise ToolError(f"function {fn!r} is not allowed")
 
 
+NEW_ANALYSIS_NOTE = ("Computed now, on request, from the release's SEC panels: a new analysis, not part of the "
+                     "published analysis. Say it is a new analysis and give it no verdict; a claim's verdict comes "
+                     "only from get_claim.")
+MAX_RUNS_REMEMBERED = 1000
+
+
 class Toolset:
-    def __init__(self, release: Release, embedder, scratch_dir: Path | None = None):
+    def __init__(self, release: Release, embedder, scratch_dir: Path | None = None, sandbox=None):
         model = release.manifest["models"]["embedding_model"]
         if embedder.model != model:
             raise ValueError(f"release {release.release_id} was embedded with {model}; "
@@ -170,6 +184,10 @@ class Toolset:
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'").fetchall()}
             rows = con.execute("SELECT hypothesis, path, value_type, value_num, value_text FROM summary_values "
                                "WHERE path NOT LIKE '%.%' AND path NOT LIKE '%[%' ORDER BY hypothesis, path").fetchall()
+        # re-analysis: the release's panels, run in the sandbox (created on first use)
+        self.panels_dir = release.path / "panels" if "panels/manifest.json" in release.manifest["files"] else None
+        self._sandbox, self._sandbox_lock = sandbox, threading.Lock()
+        self.runs: OrderedDict[str, tuple[str, dict]] = OrderedDict()     # run id -> (recipe, parameters)
         self.headline = {}
         for hyp, path, vtype, vnum, vtext in rows:
             self.headline.setdefault(hyp, []).append(
@@ -345,6 +363,103 @@ class Toolset:
             "units": {c: u["unit"] for c in columns if (u := column_unit(c))},
         }]}
 
+    # ------------------------------------------------------------ re-analysis
+    @property
+    def sandbox(self):
+        with self._sandbox_lock:
+            if self._sandbox is None:
+                from ..analysis.sandbox import Sandbox
+                self._sandbox = Sandbox(self.panels_dir, work_dir=self.scratch_dir.parent / "sandbox")
+            return self._sandbox
+
+    @staticmethod
+    def run_id(release_id: str, recipe: str, params: dict) -> str:
+        key = json.dumps([release_id, recipe, params], sort_keys=True)
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+
+    def tool_run_analysis(self, recipe, **params) -> dict:
+        if recipe not in RECIPES:
+            raise ToolError(f"recipe must be one of {sorted(RECIPES)}")
+        if self.panels_dir is None:
+            raise ToolError(f"release {self.release.release_id} has no panels, so it cannot run new analyses; "
+                            "answer from the published results instead")
+        from ..analysis.sandbox import SandboxError
+        try:
+            run = self.sandbox.run(recipe, {k: v for k, v in params.items() if v is not None})
+        except RecipeError as e:
+            raise ToolError(str(e)) from None
+        except SandboxError as e:                     # timeout, busy, crash: say so, and answer without it
+            raise ToolError(f"{e}; answer from the published results, and say the new analysis "
+                            "could not run") from None
+        r = RECIPES[recipe]
+        rid = self.run_id(self.release.release_id, recipe, run.params)
+        with self._sandbox_lock:
+            self.runs[rid] = (recipe, run.params)
+            self.runs.move_to_end(rid)
+            while len(self.runs) > MAX_RUNS_REMEMBERED:
+                self.runs.popitem(last=False)
+        sid = f"run:{recipe}:{rid}"
+        item = {"source_id": sid, "voice": "new_analysis", "label": f"New analysis (not a verdict): {r.title}",
+                "recipe": recipe, "hypothesis": r.hypothesis, "title": r.title, "params": run.params,
+                "values": run.values, "method": run.notes,
+                "chart": f"runs/{rid}.png" if run.png else None,
+                "chart_title": (run.chart or {}).get("title"), "note": NEW_ANALYSIS_NOTE}
+        results = [item]
+        if run.table:
+            results.append({"source_id": f"{sid}:table", "voice": "new_analysis",
+                            "label": f"New analysis (not a verdict): {r.title}, {run.table['title']}",
+                            "title": run.table["title"], "columns": run.table["columns"], "rows": run.table["rows"],
+                            "row_count": len(run.table["rows"]), "truncated": run.table.get("truncated", False),
+                            "units": {c: u["unit"] for c in run.table["columns"] if (u := column_unit(c))}})
+        return {"results": results}
+
+    def run_chart(self, run_id: str) -> bytes | None:
+        """The chart of a run this process made (recomputed if the sandbox's cache has let it go)."""
+        with self._sandbox_lock:
+            known = self.runs.get(run_id)
+        if known is None:
+            return None
+        return self.sandbox.run(*known).png
+
+
+def _param_schema(p: Param) -> dict:
+    if p.kind == "int":
+        return {"type": "integer"}
+    if p.kind == "number":
+        return {"type": "number"}
+    if p.kind == "choice":
+        return {"type": "string", "enum": list(p.choices)}
+    return {"type": "array", "items": {"type": "string"}}
+
+
+def _analysis_schema() -> dict:
+    """One flat schema for every recipe (a strict schema cannot make parameters depend on the recipe);
+    the toolset rejects a parameter the chosen recipe doesn't take. Enumerated choices are merged."""
+    props: dict = {"recipe": {"type": "string", "enum": list(RECIPES),
+                              "description": "Which analysis to run (see the tool description)."}}
+    for r in RECIPES.values():
+        for name, p in r.params.items():
+            schema = _param_schema(p)
+            if name in props and "enum" in schema:
+                schema["enum"] = list(dict.fromkeys(props[name]["enum"] + schema["enum"]))
+            props[name] = schema | {"description": "See the chosen recipe's parameters in the tool description."}
+    return {"type": "object", "properties": props, "required": ["recipe"], "additionalProperties": False}
+
+
+def _analysis_description() -> str:
+    lines = ["Run a NEW analysis: re-run one of the H1, H2, H3 or H7 analyses with different parameters "
+             "(industries, years, thresholds) on the same cleaned SEC data the notebooks used. Use it only when "
+             "the user asks for something the published results do not cover (for example, H2's market-share "
+             "and margin regression for software firms only); for anything the published analysis states, use "
+             "the other tools. A run takes 10-40 seconds. Its results are a new analysis, not part of the "
+             "published analysis, and never a verdict. With default parameters, each recipe reproduces the "
+             "published numbers.", "Recipes:"]
+    for r in RECIPES.values():
+        params = "; ".join(f"{n}: {p.doc.rstrip('.')}" for n, p in r.params.items())
+        lines.append(f"- {r.name} ({r.hypothesis}): {r.description} Parameters: {params}")
+    lines.append("Pass only the chosen recipe's parameters; leave out any to use its default.")
+    return "\n".join(lines)
+
 
 def _schema(properties: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
@@ -406,6 +521,7 @@ TOOL_DEFINITIONS = [
     {"name": "get_figure",
      "description": "One figure's caption and image file, by name (from find_data or get_claim).",
      "input_schema": _schema({"name": {"type": "string", "description": "Figure name, e.g. h1_fig1_ccdf."}}, ["name"])},
+    {"name": "run_analysis", "description": _analysis_description(), "input_schema": _analysis_schema()},
 ]
 DEFINITIONS = {d["name"]: d for d in TOOL_DEFINITIONS}
 

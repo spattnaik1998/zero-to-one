@@ -9,6 +9,7 @@
   --thiel: #1f5fae;
   --analyst: #a9431a;
   --evidence: #0f7350;
+  --new-analysis: #6a3d9a;
   --caution: #fff0c2;
   --failed: #fbe3d8;
   --reading: "Sitka Text", "Charter", "Cambria", "Noto Serif", serif;
@@ -67,6 +68,7 @@ main { flex: 1; display: flex; flex-direction: column; }
 [data-voice="thiel"] { background: var(--thiel); }
 [data-voice="analyst"] { background: var(--analyst); }
 [data-voice="evidence"] { background: var(--evidence); }
+[data-voice="new_analysis"] { background: var(--new-analysis); }
 .cite { margin-left: 0.2rem; vertical-align: 0.15em; line-height: 1.15rem; }
 
 .start, .sign-in { max-width: 40rem; padding: 12vh 1.5rem 2rem; margin-left: clamp(0rem, 8vw, 8rem); }

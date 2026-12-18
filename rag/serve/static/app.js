@@ -8,6 +8,7 @@
     thiel: ["T", "Thiel's words"],
     analyst: ["A", "Analyst's notes"],
     evidence: ["E", "Evidence"],
+    new_analysis: ["N", "New analysis, computed on request"],
     unknown: ["?", "Unknown source"],
   };
 
@@ -256,7 +257,7 @@
       for (const figure of answer.figures) {
         const box = el("figure");
         const image = el("img");
-        image.src = "/api/conversations/" + conversationId + "/figures/" + encodeURIComponent(figure.name) + ".png";
+        image.src = "/api/conversations/" + conversationId + "/" + figure.path;
         image.alt = figure.caption;
         box.append(image, el("figcaption", "", figure.caption));
         body.append(box);

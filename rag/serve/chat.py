@@ -45,6 +45,7 @@ LOOKUPS = {
     "describe_table": "Checking the table's columns",
     "query_table": "Querying the data",
     "get_figure": "Getting the chart",
+    "run_analysis": "Running a new analysis (this can take a minute)",
 }
 
 
@@ -154,6 +155,22 @@ class Chat:
             return session.toolset.release.file(f"figures/{name}.png").read_bytes()   # the pinned release's copy
         except (KeyError, OSError):
             raise ChatError(404, "That chart isn't in this release.") from None
+
+    def run_chart(self, user: str, conversation_id: str, run_id: str) -> bytes:
+        """A new analysis's chart, only for the conversation whose answer ran it."""
+        with self._lock:
+            session = self._owned(user, conversation_id).session
+            ran = any(c.ok and c.name == "run_analysis" and c.result["results"][0].get("chart") == f"runs/{run_id}.png"
+                      for c in list(session.calls_history))
+        image = None
+        if ran:
+            try:
+                image = session.toolset.run_chart(run_id)
+            except Exception:
+                log.exception("could not redraw the chart of run %s", run_id)
+        if not image:
+            raise ChatError(404, "That chart isn't available. Ask the question again to redraw it.")
+        return image
 
     # ------------------------------------------------------------ questions
     def ask(self, user: str, conversation_id: str, question) -> dict:

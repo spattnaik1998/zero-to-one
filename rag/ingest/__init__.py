@@ -21,8 +21,8 @@ Built (`python -m rag ingest` writes build/candidates/):
                 document keeps its cited text and a context-prefixed text for search
   run.py        runs the steps and writes the candidate files
 
-Planned:
-  panels.py     phase 3: cleaned thiel_common panels as read-only views
+The cleaned thiel_common panels for re-analysis (spec 6.1 step 7) are not built here: panels.py at
+the repository root writes them to output/panels/, which is committed, and a release copies them.
 
 Rules: candidates are for development; only `python -m rag release` (rag/release.py) turns a
 passing build into a release, and it refuses any `output/` produced in synthetic mode.

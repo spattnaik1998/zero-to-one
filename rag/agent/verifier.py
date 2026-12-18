@@ -19,7 +19,8 @@ tool results in the session so far (a follow-up may rely on earlier results).
              must be stated in a cited paragraph too (also at higher precision); a long uncited
              paragraph is a warning
   voices     a paragraph citing the analyst's notes says they are the analyst's; one citing
-             Thiel's quoted words names Thiel
+             Thiel's quoted words names Thiel; one citing a re-analysis run (run_analysis) says it is
+             a new analysis, and no sentence stating a verdict cites a run (a new analysis has none)
   format     no raw tool data (JSON fields, bracketed rows) pasted into the answer
   advice     no buy / sell / hold recommendation (a refusal that repeats the question is not one)
 
@@ -68,6 +69,10 @@ RAW_DATA = re.compile(
     r"|\[(?:\"[^\"\]\n]*\"|-?\d+(?:\.\d+)?)(?:,\s*(?:\"[^\"\]\n]*\"|-?\d+(?:\.\d+)?)){2,}\]"   # [2025, 5.43, 13]
     r"|\b[a-z_]+\[\d+\]\.[a-z_]+")                                                    # productivity[4].period
 ANALYST_WORDS = re.compile(r"\b(?:analyst|notes?|reading|annotat)", re.I)
+# how a paragraph says its figures come from a run made on request, not from the published analysis
+NEW_ANALYSIS_WORDS = re.compile(r"\b(?:new(?:ly run)? (?:analysis|analyses|run|regression|estimate|calculation|cut)|"
+                                r"re-?analy[sz](?:is|ed|ing|e)|re-?r(?:an|uns?|unning)|re-?computed?|re-?estimated?|recalculated?|"
+                                r"computed (?:now|on request|just now)|on request)\b", re.I)
 ADVICE = tuple(re.compile(p, re.I) for p in (
     r"\b(?:you|investors?)\s+(?:should(?:n't| not)?|ought to|must|need to)\s+"
     # selling a product is Thiel's chapter 11, not a recommendation
@@ -238,9 +243,16 @@ def _walk(value, ev: Evidence, texts: list, collect_numbers: bool = True, key: s
             for k, v in rest.items():
                 _walk(v, ev, texts, False if k == "columns" else collect_numbers, k)
             return
+        sid = value.get("source_id")
+        if isinstance(sid, str) and sid.startswith("run:") and isinstance(value.get("values"), dict):
+            for k, v in value["values"].items():              # a re-analysis value: unit from its name
+                _walk(v, ev, texts, collect_numbers, k, column_unit(k))
+            for k, v in value.items():
+                if k != "values":
+                    _walk(v, ev, texts, collect_numbers, k)
+            return
         # a summary value ("summary:H2:airlines_op_margin_pct") or a schema card column ("gain_bn")
         own = None
-        sid = value.get("source_id")
         if isinstance(sid, str) and sid.startswith("summary:"):
             own = column_unit(sid.rsplit(":", 1)[-1])
         elif isinstance(value.get("name"), str) and ("min" in value or "max" in value):
@@ -480,6 +492,23 @@ def verify(answer, toolset, prior_calls=(), question: str | None = None) -> Veri
             v.add("voices", f"cites the analyst's notes without saying so: {para[:90]!r}")
         if "thiel" in voices and "Thiel" not in para:
             v.add("voices", f"cites Thiel's words without naming him: {para[:90]!r}")
+        if "new_analysis" in voices and not NEW_ANALYSIS_WORDS.search(para):
+            v.add("voices", f"cites a new analysis without saying it is one: {para[:90]!r}")
+
+    # a new analysis has no verdict: no sentence stating a verdict may cite one
+    full = "".join(seg["text"] for seg in answer.segments)
+    spans, pos = [], 0
+    for seg in answer.segments:
+        spans.append((pos, pos + len(seg["text"]), [s for s in seg["sources"] if s]))
+        pos += len(seg["text"])
+    for verdict, s, e in _verdict_spans(full, verdicts):
+        if _denied(full, s):
+            continue
+        a, b = _sentence_bounds(full, s, e)
+        cited_here = {src for x, y, ss in spans if x < b and a < y for src in ss}
+        if any(evidence.sources.get(src) == "new_analysis" for src in cited_here):
+            v.add("verdicts", f"verdict {full[s:e]!r} is stated in a sentence citing a new analysis; a new analysis "
+                              "has no verdict, so give the claim's verdict in its own sentence, citing get_claim")
 
     raw = RAW_DATA.search(text)
     if raw:

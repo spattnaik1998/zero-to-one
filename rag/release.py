@@ -29,7 +29,8 @@ from .sources import describe, git_state, sha256
 
 ARTIFACTS = ("notes_chunks.jsonl", "notes_corrections.jsonl", "notebook_chunks.jsonl", "claims_registry.json",
              "chapter_map.json", "schema_cards.json", "figures.json", "analysis.duckdb", "indexes.duckdb")
-GATED_PATHS = ("notebooks", "output", "findings_report.py", "README.md", "sources/notes", "thiel_common.py")
+GATED_PATHS = ("notebooks", "output", "findings_report.py", "README.md", "sources/notes", "thiel_common.py", "panels.py")
+PANELS = Path("output") / "panels"                     # the cleaned SEC panels the re-analysis recipes read
 ATTESTATION = Path("output") / "provenance.json"
 SYNTHETIC_NAME = re.compile(r"\bFIRM \d+\b")          # how thiel_common's synthetic generators name firms
 RELEASE_ID = re.compile(r"r\d{8}-[0-9a-f]{10}")       # r<UTC date>-<content digest>; see publish()
@@ -82,6 +83,33 @@ def check_provenance(root: Path) -> Check:
     if not summaries:
         bad.append("no summaries in output/")
     return Check("provenance", not bad, "; ".join(bad) or f"{len(summaries)} summaries from live runs")
+
+
+def check_panels(root: Path) -> Check:
+    """The panels for re-analysis (written by panels.py): from a live run, exactly the files its manifest
+    lists, each matching its recorded hash, and no synthetic firm names."""
+    import gzip
+    folder = root / PANELS
+    manifest_file = folder / "manifest.json"
+    if not manifest_file.is_file():
+        return Check("panels", False, f"{PANELS.as_posix()}/manifest.json is missing; run python panels.py")
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    bad = []
+    if manifest.get("synthetic") is not False:
+        bad.append("the panels were written by a synthetic run")
+    listed = set(manifest.get("files", {}))
+    required = {"float_panel.csv.gz", "financials.csv.gz", "sic_codes.csv.gz", "expense_tags.csv.gz"}
+    if listed != required:
+        bad.append(f"unexpected panel set: missing {sorted(required - listed)}, extra {sorted(listed - required)}")
+    present = {p.name for p in folder.iterdir() if p.is_file()} - {"manifest.json"}
+    if listed != present:
+        bad.append(f"files differ from the manifest: extra {sorted(present - listed)}, missing {sorted(listed - present)}")
+    for name in sorted(listed & present):
+        if sha256(folder / name) != manifest["files"][name]["sha256"]:
+            bad.append(f"{name} does not match its manifest hash")
+        elif SYNTHETIC_NAME.search(gzip.decompress((folder / name).read_bytes()).decode("utf-8", "ignore")):
+            bad.append(f"{name} contains synthetic firm names (FIRM <n>)")
+    return Check("panels", not bad, "; ".join(bad) or f"{len(listed)} panels from a live run")
 
 
 def check_git_clean(root: Path, allow_dirty: bool) -> Check:
@@ -195,6 +223,7 @@ def run_gate(settings: Settings, root: Path = ROOT, allow_dirty: bool = False) -
     candidates = settings.build_dir / "candidates"
     report = GateReport()
     report.checks.append(check_provenance(root))
+    report.checks.append(check_panels(root))
     report.checks.append(check_git_clean(root, allow_dirty))
     missing = [a for a in ARTIFACTS if not (candidates / a).is_file()]
     if missing:
@@ -214,6 +243,10 @@ def _release_files(root: Path, candidates: Path) -> dict[str, Path]:
     files = {name: candidates / name for name in ARTIFACTS}
     for png in sorted((root / "output" / "figures").glob("*.png")):
         files[f"figures/{png.name}"] = png
+    if (root / PANELS).is_dir():                       # byte for byte, as the gate checked them
+        for f in sorted((root / PANELS).iterdir()):
+            if f.is_file():
+                files[f"panels/{f.name}"] = f
     return files
 
 

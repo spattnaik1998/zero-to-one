@@ -62,7 +62,7 @@ Then rebuild the report:
 python findings_report.py
 ```
 
-Downloads are cached in `data/raw/` (not committed). The first run of each notebook fetches its data; later runs read the cache. Delete a file there to refresh it. If a site refuses a scripted download, the notebook prints the URL and the path to save the file to by hand.
+H6 reads a sealed [SQL Server economic snapshot](research_data/README.md). Set `THIEL_SQL_SNAPSHOT` to pin its ID or omit it to select the latest economic snapshot at notebook startup. Missing SQL data stops the run. H1, H2, H3, H5 and H7 read SEC frames and industry codes from SQL Server by default. Set `THIEL_SQL_SNAPSHOT=2` before starting the kernel to reproduce the combined economic and SEC snapshot. Other providers still use the private `data/raw/` cache and may fetch missing inputs.
 
 To exercise the code without network access or keys, set `THIEL_SYNTHETIC=1`. The notebooks then run on generated data; the results are meaningless and are for testing only.
 
@@ -76,19 +76,23 @@ cp .env.example .env      # or add the new keys to your existing .env (see the n
 python -m rag doctor      # checks keys, models, sources and analysis outputs
 python -m rag ingest      # notes, notebook chunks, claims registry, chapter map, DuckDB results database, search indexes
 python -m rag release    # check the build and publish it as an immutable, versioned release
-python -m rag eval --release <id> --baseline   # 140-question golden set; must pass before the release is served
+python -m rag eval --release <id> --baseline   # 150-question golden set; must pass before the release is served
 python -m rag release --promote <id>
 python -m rag ask "How many of the 2014 top-20 firms were still top 20 in 2025?"
 python -m rag serve --user you   # web chat on this computer; open the sign-in link it prints
 python -m rag audit      # verify the audit log of every answer
+python -m rag analysis --check   # show that the re-analysis sandbox refuses network, file writes and other reads
 pytest -q
 ```
 
 The analyst's notes are in `sources/notes/`. The book is not part of the corpus; see [`sources/README.md`](sources/README.md).
+
+The assistant can also run a **new analysis** on request, for example H2's market-share and margin regression for software firms only. It picks one of eight named recipes for H1, H2, H3 and H7 and sets their parameters (industries, years, thresholds); it never writes code. Each recipe runs in a separate, locked-down process with no network access, no file writes and limits on time and memory. It works on the cleaned SEC panels the notebooks used (`output/panels/`, written by `python panels.py`). With its default parameters, every recipe reproduces its notebook's published numbers, and the tests check all of them. Answers call these results a new analysis and never give them a verdict.
 
 ## How it fits together
 
 - **`thiel_common.py`** holds all shared code: data fetchers with on-disk caching, SEC data cleaning (screening public float against total assets, fixing unit-scale errors, linking renamed or acquired companies), statistics helpers (power-law tail fits, fixed-effects OLS with clustered standard errors, weighted least squares), and the plot style.
 - **Each notebook** quotes its claim, runs the tests, saves figures to `output/figures/` and tables to `output/tables/`, and ends with a check cell that writes `output/hN_summary.json`.
 - **`findings_report.py`** builds the PDF from those summary files and figures only, so it can be re-run at any time. Hypotheses whose notebook has not run yet are listed as pending.
+- **`panels.py`** writes the cleaned SEC firm-year panels behind H1, H2, H3 and H7 to `output/panels/`, using `thiel_common`'s own builders on sealed SEC data, for the assistant's re-analysis recipes.
 - **`reference/`** holds inputs that cannot be downloaded by script (Ritter IPO tables, prices for delisted stocks).

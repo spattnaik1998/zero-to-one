@@ -129,12 +129,36 @@ def _table(t: dict) -> list[str]:
     return lines
 
 
+def _param(name: str, value) -> str:
+    if isinstance(value, list):
+        return f"{name.replace('_', ' ')} {listed([str(v) for v in value])}"
+    return f"{name.replace('_', ' ')} {'default' if value is None else number(value, name)}"
+
+
+def _run(r: dict) -> list[str]:
+    """A re-analysis run: said to be a new analysis on every line a quote could come from."""
+    title = r.get("title") or r.get("recipe")
+    lines = [f"New analysis, computed now on request ({r.get('recipe')}, re-running part of {r.get('hypothesis')}): "
+             f"{title}. It is not part of the published analysis and has no verdict.",
+             "Parameters of this new analysis: " + "; ".join(_param(k, v) for k, v in (r.get("params") or {}).items()) + "."]
+    for name, value in (r.get("values") or {}).items():
+        lines.append(f"New analysis, {name}: {quantity(value, name)}.")
+    lines += [f"Method of this new analysis: {m}" for m in r.get("method") or []]
+    if r.get("chart"):
+        lines.append(f"Chart of this new analysis, shown below the answer: {r.get('chart_title') or title}.")
+    return lines
+
+
 def lines(item: dict) -> list[str]:
     """One result item as lines of text. Never empty: the API rejects empty text blocks."""
     if isinstance(item.get("text"), str):
         out = [item["text"]]                         # a passage is cited as itself
+    elif item.get("voice") == "new_analysis" and isinstance(item.get("values"), dict):
+        out = _run(item)
     elif isinstance(item.get("columns"), list) and isinstance(item.get("rows"), list):
         out = _query(item)
+        if item.get("voice") == "new_analysis":
+            out = [f"New analysis (not part of the published analysis), table: {item.get('title')}."] + out
     elif isinstance(item.get("columns"), list) and "name" in item:
         out = _table(item)
     elif "status" in item and "id" in item:

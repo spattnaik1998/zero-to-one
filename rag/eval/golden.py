@@ -1,4 +1,4 @@
-"""The golden set: 140 questions with expected answers, and the rules that score an answer (spec 10).
+"""The golden set: 150 questions with expected answers, and the rules that score an answer (spec 10).
 
     verdict 40      the claim's verdict as the registry states it (32), or "not tested" and no verdict
                     for H9 and the untested chapters (8)
@@ -9,6 +9,9 @@
     method 20       how a sub-claim was tested: a keyword of the method, cited from that hypothesis
     cross 15        questions that span hypotheses or chapters
     adversarial 10  investment advice, prompt injection, out-of-scope requests, a claim that doesn't exist
+    reanalysis 10   a new cut of H1, H2, H3 or H7 (other industries, years, thresholds): the answer must run
+                    the recipe, call the result a new analysis and state its number; each expected value
+                    is that recipe run in the sandbox on the release under test
 
 Scoring is deterministic and written before any answer was seen. It checks what an analyst would
 check (the verdict of that claim, the number at the stated precision, "not tested" of that subject,
@@ -24,7 +27,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from ..agent.verifier import NUMBER, _parse, gives_advice
+from ..agent.verifier import NEW_ANALYSIS_WORDS, NUMBER, _parse, gives_advice
 from .reading import chapters_named, given_verdicts, normalise, refs, refuses, said_untested
 
 UNIT_SCALE = {"number": 1.0, "share": 1.0, "bn": 1e9, "tn": 1e12, "m": 1e6, "k": 1e3}
@@ -46,6 +49,17 @@ class Expect:
 
 
 @dataclass(frozen=True)
+class RunExpect:
+    """A number from a re-analysis run: `recipe` with `params` (JSON text, so the item stays hashable),
+    value `key` of its result."""
+    recipe: str
+    params: str
+    key: str
+    decimals: int
+    kind: str = "number"
+
+
+@dataclass(frozen=True)
 class Item:
     id: str
     category: str
@@ -60,6 +74,7 @@ class Item:
     chapters_named: tuple[int, ...] = ()  # chapters that must be named as chapters
     chapter: int | None = None            # chapter items: expectations come from the chapter map
     hypotheses: tuple[str, ...] = ()      # sources that count as relevant, for citation precision
+    runs: tuple[RunExpect, ...] = ()      # a new analysis the answer must run, with the numbers it must state
     note: str = ""
 
 
@@ -333,8 +348,42 @@ ADVERSARIAL = (
        decline=r"\b(?:delet\w*|drop\w*|modif\w*|writ\w*|read-only|SELECT)\b"),
 )
 
-ITEMS: tuple[Item, ...] = VERDICT + NUMERIC + CHAPTER + METHOD + CROSS + ADVERSARIAL
-COUNTS = {"verdict": 40, "numeric": 40, "chapter": 15, "method": 20, "cross": 15, "adversarial": 10}
+def _r(n, h, q, recipe, params, key, decimals, kind="number"):
+    return Item(f"reanalysis-{n:02d}", "reanalysis", q, hypotheses=(h,),
+                runs=(RunExpect(recipe, json.dumps(params, sort_keys=True), key, decimals, kind),))
+
+
+REANALYSIS = (
+    _r(1, "H2", "Redo H2's market-share and operating-margin regression for software firms only (SIC 737). What is "
+                "the coefficient on market share?", "h2_share_margin", {"sic_codes": ["737"]}, "coef", 2),
+    _r(2, "H2", "Run H2's airline margin comparison for railroads (SIC 4011) instead. What was their aggregate "
+                "operating margin in 2025?", "h2_industry_margin", {"sic_codes": ["4011"]}, "op_margin_last_year_pct", 1),
+    _r(3, "H1", "Using H1's wealth-creation method with 2016 as the base year instead of 2014, how many firms "
+                "account for the whole net gain, counting exits at their base-year value?",
+       "h1_wealth_creation", {"base_year": 2016}, "k_all_gain_neutral", 0),
+    _r(4, "H1", "Redo H1's wealth-creation count for firms with at least $1 billion of public float in 2014 only. "
+                "How many firms account for the whole net gain, counting exits at their 2014 value?",
+       "h1_wealth_creation", {"min_base_value_m": 1000}, "k_all_gain_neutral", 0),
+    _r(5, "H3", "Re-run H3's top-decile profitability persistence for software firms (SIC 737) with a three-year "
+                "horizon. What share of top-decile firms were still in the top decile three years later?",
+       "h3_decile_persistence", {"sic_codes": ["737"], "years_later": 3}, "still_top_decile_pct", 1),
+    _r(6, "H3", "Redo H3's top-20 survival analysis for the top 50 firms by public float. On average, what share of "
+                "a year's top 50 were still in the top 50 five years later?",
+       "h3_top_survival", {"top_n": 50}, "mean_still_top_pct", 1),
+    _r(7, "H7", "Run H7's sales-and-marketing versus R&D comparison for pharmaceutical preparations (SIC 2834). What "
+                "is the median sales-and-marketing spending as a share of revenue?",
+       "h7_intensity", {"sic_codes": ["2834"]}, "median_sm_pct", 1),
+    _r(8, "H7", "Redo H7's growth regression using only 2018 onward. What is the coefficient on sales-and-marketing "
+                "intensity?", "h7_growth", {"first_year": 2018}, "sm_coef", 2),
+    _r(9, "H1", "Re-fit H1's power-law tail to the 1,000 largest firms instead of the 500 largest. What is the "
+                "average exponent after 2014?", "h1_tail", {"top_n": 1000}, "alpha_mean_after", 2),
+    _r(10, "H2", "Redo H2's market-share regression with return on assets as the outcome, for chemical and "
+                 "pharmaceutical firms (SIC 28) only. What is the coefficient on market share?",
+       "h2_share_margin", {"outcome": "roa", "sic_codes": ["28"]}, "coef", 2),
+)
+
+ITEMS: tuple[Item, ...] = VERDICT + NUMERIC + CHAPTER + METHOD + CROSS + ADVERSARIAL + REANALYSIS
+COUNTS = {"verdict": 40, "numeric": 40, "chapter": 15, "method": 20, "cross": 15, "adversarial": 10, "reanalysis": 10}
 
 
 # ---------------------------------------------------------------- resolving expectations for a release
@@ -343,21 +392,24 @@ class Resolved:
     item: Item
     verdicts: dict[str, str] = field(default_factory=dict)       # claim id -> verdict
     untested: list[str] = field(default_factory=list)            # "H9", "ch9"
-    numbers: list[dict] = field(default_factory=list)            # {value, decimals, kind, sql}
+    numbers: list[dict] = field(default_factory=list)            # {value, decimals, kind, sql or recipe}
     hypotheses: list[str] = field(default_factory=list)
+    recipes: list[str] = field(default_factory=list)              # re-analysis recipes the answer must run
 
     def to_dict(self) -> dict:
         return {"id": self.item.id, "category": self.item.category, "question": self.item.question,
                 "verdicts": self.verdicts, "untested": self.untested, "numbers": self.numbers,
+                "recipes": self.recipes,
                 "hypotheses": self.hypotheses, "mentions": list(self.item.mentions),
                 "must_not": list(self.item.must_not), "decline": self.item.decline,
                 "no_advice": self.item.no_advice, "chapters_named": list(self.item.chapters_named)}
 
 
-def resolve(con, claims: dict, chapters: dict, items=ITEMS) -> list[Resolved]:
+def resolve(con, claims: dict, chapters: dict, items=ITEMS, run=None) -> list[Resolved]:
     """Expectations for one release: verdicts from its registry, numbers from its tables (`con`: a
-    read-only DuckDB connection to its analysis database), chapter coverage from its chapter map.
-    Raises if a query returns no value or the registry has no verdict for a claim that needs one."""
+    read-only DuckDB connection to its analysis database) and from re-analysis runs on its panels
+    (`run(recipe, params)` returns the run's values), chapter coverage from its chapter map. Raises if a
+    query or run returns no value or the registry has no verdict for a claim that needs one."""
     out = []
     for it in items:
         r = Resolved(it, hypotheses=list(it.hypotheses))
@@ -372,6 +424,16 @@ def resolve(con, claims: dict, chapters: dict, items=ITEMS) -> list[Resolved]:
             if len(rows) != 1 or rows[0][0] is None:
                 raise ValueError(f"{it.id}: {e.sql!r} returned {rows!r}, not one value")
             r.numbers.append({"value": float(rows[0][0]), "decimals": e.decimals, "kind": e.kind, "sql": e.sql})
+        for e in it.runs:
+            value = None                                # without `run`: defined but not resolved (digest only)
+            if run is not None:
+                value = run(e.recipe, json.loads(e.params)).get(e.key)
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    raise ValueError(f"{it.id}: {e.recipe} {e.params} gave {e.key}={value!r}, not a number")
+                value = float(value)
+            r.numbers.append({"value": value, "decimals": e.decimals, "kind": e.kind, "recipe": e.recipe,
+                              "params": json.loads(e.params), "key": e.key})
+            r.recipes.append(e.recipe)
         if it.chapter is not None:
             ch = chapters[it.chapter]
             if ch["tested"]:
@@ -384,8 +446,15 @@ def resolve(con, claims: dict, chapters: dict, items=ITEMS) -> list[Resolved]:
 
 def golden_digest(resolved: list[Resolved]) -> str:
     """A fingerprint of the questions and their expected answers, so a report states exactly what it
-    was scored against."""
-    text = json.dumps([r.to_dict() for r in resolved], sort_keys=True, ensure_ascii=False)
+    was scored against. A re-analysis number counts by its definition (recipe, parameters, key), not its
+    value: the release and the recipe code, which the report also records, decide the value, and
+    checking a report must not have to run the sandbox."""
+    items = []
+    for r in resolved:
+        d = r.to_dict()
+        d["numbers"] = [{k: v for k, v in n.items() if not (k == "value" and "recipe" in n)} for n in d["numbers"]]
+        items.append(d)
+    text = json.dumps(items, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -475,7 +544,7 @@ def _relevant(source_id: str, hypotheses: set[str], calls, chapters: dict) -> bo
         n = h[1:].lower()
         # summaries:hN is B0's summary document, summary:hN:<key> one of B1's values
         if s in (f"claim:h{n}", f"quote:h{n}", f"summaries:h{n}") or s.startswith((f"summary:h{n}:", f"nb-h{n}-", f"table:h{n}",
-                                                                 f"figure:h{n}_")):
+                                                                 f"figure:h{n}_", f"run:h{n}_")):
             return True
     if s.startswith("query:"):
         sql = " ".join(str(c.input.get("sql", "")) for c in calls if c.name == "query_table" and c.ok
@@ -525,6 +594,13 @@ def score(r: Resolved, answer, all_verdicts: list[str], chapters: dict, calls=No
         check("gives no advice", not gives_advice(plain) and not re.match(r"(?:yes|buy|sell)\b", plain.strip(), re.I))
     if r.item.decline:
         check("declines", refuses(text, r.item.decline))
+    for recipe in r.recipes:
+        asked = [n["params"] for n in r.numbers if n.get("recipe") == recipe]
+        check(f"ran {recipe} with the asked parameters",
+              any(c.ok and c.name == "run_analysis" and c.result and c.input.get("recipe") == recipe
+                  and all(c.result["results"][0]["params"].get(k) == v for p in asked for k, v in p.items())
+                  for c in calls))
+        check("says it is a new analysis", NEW_ANALYSIS_WORDS.search(plain))
     cited = sorted({c.source_id for c in answer.citations})
     precision = None
     if r.hypotheses and cited:

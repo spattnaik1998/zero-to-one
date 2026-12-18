@@ -45,7 +45,8 @@ STALE_LOCK_S = 60.0
 
 
 # what decides a tool's result, and the cited text whose fingerprint is logged
-TOOL_CODE = ("tools/toolset.py", "retrieval.py", "units.py", "agent/render.py", "agent/orchestrator.py")
+TOOL_CODE = ("tools/toolset.py", "retrieval.py", "units.py", "agent/render.py", "agent/orchestrator.py",
+             "analysis/recipes.py", "analysis/sandbox.py", "analysis/worker.py", "../thiel_common.py")
 
 
 @functools.lru_cache(maxsize=None)
