@@ -117,6 +117,8 @@ def compare_sql(rel, traces):
     expected = sum(len(rel.lineage["jobs"][j]) for artifact in rel.lineage["artifacts"].values()
                    for j in artifact["jobs"])
     with connect() as db:
+        # This private bulk check expands the entire release in a single query.
+        db.timeout = 180
         cursor = db.execute(sql_text(rel))
         while cursor.description is None and cursor.nextset():
             pass

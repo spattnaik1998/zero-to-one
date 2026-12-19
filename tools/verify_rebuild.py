@@ -96,7 +96,13 @@ def verify(work,snapshot):
                                  original_comparison=row["result"])
             if fresh.suffix==".pdf":
                 results[name]["pages"] = rendered_pages(previous,fresh)
-            if replay not in {"identical","same PDF text","same JSON values","same pixels","same cells"} or published!=row["result"]:
+            # Git autocrlf can switch a publication between byte and exact cell
+            # equality. The normalized publication hash was already pinned above.
+            newline_only = (fresh.suffix == ".csv"
+                            and {published, row["result"]} == {"identical", "same cells"}
+                            and (ROOT/"output"/name).read_bytes().replace(b"\r\n", b"\n")
+                            == fresh.read_bytes().replace(b"\r\n", b"\n"))
+            if replay not in {"identical","same PDF text","same JSON values","same pixels","same cells"} or (published!=row["result"] and not newline_only):
                 errors.append(name)
     manifest = json.loads((work/"output/panels/manifest.json").read_bytes())
     if manifest["synthetic"] or len(manifest["files"])!=4 or any(
