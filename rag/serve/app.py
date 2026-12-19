@@ -149,7 +149,11 @@ class Me(Base):
 
 class Conversations(Base):
     async def post(self):
-        self.send(await asyncio.to_thread(self.chat.create, self.user), 201)
+        record = self.get_query_argument("resume", None)
+        if record:
+            self.send(await asyncio.to_thread(self.chat.resume, self.user, record), 201)
+        else:
+            self.send(await asyncio.to_thread(self.chat.create, self.user), 201)
 
 
 class OneConversation(Base):

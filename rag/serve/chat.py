@@ -111,10 +111,49 @@ class Chat:
         return {"release_id": base.release_id, "evaluated": passed}
 
     # ------------------------------------------------------------ conversations
+    def _verify_pin(self, session):
+        from ..release import open_release
+        if not getattr(self.settings, "build_dir", None):
+            return
+        try:
+            release = open_release(self.settings, session.release_id)
+            if release.manifest["content_digest"] != session.toolset.release.manifest["content_digest"]:
+                raise ValueError("Changed release")
+        except (ValueError, OSError, KeyError):
+            raise ChatError(503, "The pinned research release is unavailable.") from None
+
+    def resume(self, user: str, record_id: str) -> dict:
+        """Restore verified text context through a chosen audit record after restart."""
+        if self.audit.verify():
+            raise ChatError(503, "Audit verification failed.")
+        last = self.audit.find(record_id)
+        if not last or last.get("user") != user or last.get("event") != "answer":
+            raise ChatError(404, "No such answer.")
+        try:
+            session = self.open_base(self.settings, last["release_id"]).new_session()
+            self._verify_pin(session)
+        except (ValueError, OSError, KeyError):
+            raise ChatError(503, "The pinned research release is unavailable.") from None
+        for _, _, row in self.audit.records():
+            if (row.get("session_id") == last["session_id"] and row.get("user") == user
+                    and row.get("event") == "answer"):
+                if (row["release_id"] != session.release_id or
+                        row["release_digest"] != session.toolset.release.manifest["content_digest"]):
+                    raise ChatError(503, "Release mismatch in conversation.")
+                if row.get("ok") and not row.get("flagged"):
+                    session.messages.extend([{"role": "user", "content": row["question"]},
+                                             {"role": "assistant", "content": row["answer"]}])
+            if row["record_id"] == record_id:
+                break
+        return self._register(user, session, self._check_evaluated(session.release_id))
+
     def create(self, user: str) -> dict:
         base, passed = self.current()
+        return self._register(user, base.new_session(), passed)
+
+    def _register(self, user, session, passed):
         now = self.clock()
-        conversation = Conversation(uuid.uuid4().hex, user, base.new_session(), passed, now)
+        conversation = Conversation(uuid.uuid4().hex, user, session, passed, now)
         with self._lock:
             kept = {k: c for k, c in self._conversations.items() if c.working or now - c.used <= IDLE_S}
             mine = sorted((c for c in kept.values() if c.user == user and not c.working), key=lambda c: c.used)
@@ -149,6 +188,7 @@ class Chat:
     def figure(self, user: str, conversation_id: str, name: str) -> bytes:
         with self._lock:
             session = self._owned(user, conversation_id).session
+        self._verify_pin(session)
         try:
             if name not in session.toolset.figures:
                 raise KeyError(name)
@@ -163,6 +203,7 @@ class Chat:
             ran = any(c.ok and c.name == "run_analysis" and c.result["results"][0].get("chart") == f"runs/{run_id}.png"
                       for c in list(session.calls_history))
         image = None
+        self._verify_pin(session)
         if ran:
             try:
                 image = session.toolset.run_chart(run_id)
@@ -215,6 +256,7 @@ class Chat:
         session.on_event = progress
         answer = error = None
         try:
+            self._verify_pin(session)
             checked, record = ask_audited(session, turn["question"], self.audit, user=conversation.user)
             answer = answer_view(checked, record, session)
         except AuditError:

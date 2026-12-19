@@ -65,7 +65,9 @@ def system_fingerprint(model: str, provider: str, effort: str) -> dict:
     digest = hashlib.sha256()
     for name in EVALUATED_CODE:
         digest.update(name.encode() + b"\0" + (root / name).read_bytes().replace(b"\r\n", b"\n"))
-    return {"code": digest.hexdigest(), "model": model, "provider": provider, "effort": effort}
+    from .. import lineage
+    digest.update(lineage.digest(lineage.code()).encode())
+    return {"environment": lineage.digest(lineage.environment()), "code": digest.hexdigest(), "model": model, "provider": provider, "effort": effort}
 
 
 def cost_usd(usage: dict, model: str) -> float:
@@ -462,7 +464,9 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         authz.append(check_candidates_are_not_releases(settings))
     m1 = metrics(b1)
     m0 = metrics(b0) if b0 is not None else None
+    from ..lineage import identity
     report = {
+        "release_identity": identity(toolset.release.manifest),
         "release_id": toolset.release.release_id, "system": system, "model": base_session.model, "effort": base_session.effort,
         "golden_digest": full_digest, "full_golden_set": full, "items_run": len(chosen),
         "started_utc": started.isoformat(timespec="seconds"),
@@ -487,6 +491,13 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
             tmp = out_dir / "report.json.tmp"             # pass or fail, the latest complete run is the one that counts
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(out_dir / "report.json")
+            if getattr(toolset.release, "lineage", None) and settings is not None:
+                from ..sources import sha256
+                trust = settings.build_dir / "trusted"
+                trust.mkdir(exist_ok=True)
+                seal = trust / (toolset.release.release_id + ".evaluation")
+                seal.with_suffix(".tmp").write_text(sha256(out_dir / "report.json"), encoding="ascii")
+                seal.with_suffix(".tmp").replace(seal)
     return report
 
 
@@ -504,7 +515,32 @@ def report_dir(settings, release_id: str) -> Path:
     return settings.build_dir / "eval" / release_id
 
 
+def validate_evaluation(report, release, embedding_model):
+    from ..lineage import identity
+    if report.get("release_identity") != identity(release.manifest):
+        raise ValueError("Evaluation belongs to different release evidence")
+    if embedding_model != release.manifest["models"]["embedding_model"] or str(embedding_model).startswith("offline-"):
+        raise ValueError("Embedding configuration mismatch or offline validation only")
+    if report.get("stopped") or not report.get("full_golden_set") or not report.get("B0") or not report.get("B1"):
+        raise ValueError("Incomplete evaluation")
+    if report.get("expires_utc") and datetime.fromisoformat(report["expires_utc"]) <= datetime.now(timezone.utc):
+        raise ValueError("Expired evaluation")
+    if not report["authorization"] or report["items_run"] != len(golden.ITEMS) or any(
+            report[k]["items"] != report["items_run"] for k in ("B0", "B1")):
+        raise ValueError("Partial evaluation")
+    decision = decide(report["B1"], report["authorization"], report["B0"], True)
+    if not decision["passed"] or decision != report["decision"]:
+        raise ValueError("Evaluation decision mismatch")
+
+
 def promotable(settings, release_id: str) -> tuple[bool, str]:
+    try:
+        return _promotable(settings, release_id)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return False, f"Invalid evaluation or release: {exc}"
+
+
+def _promotable(settings, release_id: str) -> tuple[bool, str]:
     """May this release be served? Only with a passing report on the full golden set, with the
     baseline run, scored against today's golden set, on the system that would serve it."""
     f = report_dir(settings, release_id) / "report.json"
@@ -524,6 +560,12 @@ def promotable(settings, release_id: str) -> tuple[bool, str]:
     from ..release import open_release
     from ..tools.toolset import Toolset
     release = open_release(settings, release_id)
+    if release.lineage:
+        from ..sources import sha256
+        validate_evaluation(report, release, settings.embedding_model)
+        seal = settings.build_dir / "trusted" / (release_id + ".evaluation")
+        if not seal.exists() or seal.read_text().strip() != sha256(f):
+            return False, "Unverified evaluation report"
     toolset = Toolset(release, _NoEmbedder(release.manifest["models"]["embedding_model"]))
     con = duckdb.connect(str(toolset.release.file("analysis.duckdb")), read_only=True)
     try:

@@ -200,6 +200,7 @@ class AuditLog:
             "event": "answer", "user": user, "session_id": session.session_id,
             "release_id": session.release_id, "release_digest": session.toolset.release.manifest.get("content_digest"),
             "code": code_identity(),
+            "lineage": answer_lineage(session.toolset.release, attempts),
             "model": checked.answer.model, "effort": session.effort,
             "question": attempts[0].question, "answer": checked.answer.text,
             "stop_reason": checked.answer.stop_reason, "ok": checked.answer.ok,
@@ -216,6 +217,7 @@ class AuditLog:
             "event": "error", "user": user, "session_id": session.session_id, "release_id": session.release_id,
             "release_digest": session.toolset.release.manifest.get("content_digest"), "model": session.model,
             "code": code_identity(),
+            "lineage": answer_lineage(session.toolset.release, []),
             "effort": session.effort, "question": question, "error": f"{type(error).__name__}: {error}",
             "duration_ms": duration_ms,
         })
@@ -289,6 +291,20 @@ def _source_ids(value, out=None) -> list[str]:
         for v in value:
             _source_ids(v, out)
     return out
+
+
+def answer_lineage(release, attempts):
+    from ..lineage import evidence, identity
+    refs = {}
+    for answer in attempts:
+        for call in answer.tool_calls:
+            if call.ok:
+                for source in _source_ids(call.result):
+                    refs[source] = evidence(release, source, (call.input or {}).get("sql", ""))
+        for citation in answer.citations:
+            if citation.source_id:
+                refs.setdefault(citation.source_id, evidence(release, citation.source_id))
+    return {"release": identity(release.manifest), "evidence": refs}
 
 
 def _attempt(a) -> dict:

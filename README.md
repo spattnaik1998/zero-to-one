@@ -68,19 +68,22 @@ H1 through H8 use [sealed SQL Server inputs](research_data/README.md). Set `THIE
 
 ## Ask Zero to One (in development)
 
-An agentic RAG assistant that answers questions about the book's arguments with cited evidence from the analyst's reading notes and the findings above (Thiel's own words appear only as the short quotations in the notebooks). Claude handles reasoning and OpenAI handles embeddings. The design documents are not published here; [`docs/README.md`](docs/README.md) describes them and summarises the architecture.
+An agentic RAG assistant that answers questions about the book's arguments with cited evidence from the analyst's reading notes and the findings above (Thiel's own words appear only as the short quotations in the notebooks). Claude handles reasoning and OpenAI handles embeddings. See the [architecture overview](docs/README.md) and the [release lineage and recovery guide](rag/LINEAGE.md).
 
 ```bash
 pip install -r requirements-rag.txt
 cp .env.example .env      # or add the new keys to your existing .env (see the note inside)
 python -m rag doctor      # checks keys, models, sources and analysis outputs
-python -m rag ingest      # notes, notebook chunks, claims registry, chapter map, DuckDB results database, search indexes
-python -m rag release    # check the build and publish it as an immutable, versioned release
+# Set WORK to the isolated directory from the verified SQL build
+python tools/capture_lineage.py "$WORK"
+python -m rag ingest --research-build "$WORK"
+python -m rag release --research-build "$WORK"    # immutable candidate only
 python -m rag eval --release <id> --baseline   # 150-question golden set; must pass before the release is served
 python -m rag release --promote <id>
 python -m rag ask "How many of the 2014 top-20 firms were still top 20 in 2025?"
 python -m rag serve --user you   # web chat on this computer; open the sign-in link it prints
 python -m rag audit      # verify the audit log of every answer
+python tools/inspect_lineage.py --record <record-id>
 python -m rag analysis --check   # show that the re-analysis sandbox refuses network, file writes and other reads
 pytest -q
 ```

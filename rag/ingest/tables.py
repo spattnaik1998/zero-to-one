@@ -104,13 +104,24 @@ def _writers(root: Path) -> dict[str, list[tuple[str, int, str]]]:
     out = {}
     for nb in sorted((root / "notebooks").glob("*.ipynb")):
         section, cells = None, []
+        # I01 moved the writer literals into the functions called by each cell.
+        writers = {}
+        for package, alias in (("hypotheses", "analysis"), ("presentation", "charts")):
+            module = root / "research_analysis" / package / (nb.stem[3:].lower() + ".py")
+            if module.is_file():
+                code = module.read_text(encoding="utf-8")
+                for node in ast.parse(code).body:
+                    if isinstance(node, ast.FunctionDef):
+                        writers[f"{alias}.{node.name}"] = ast.get_source_segment(code, node)
         for i, c in enumerate(read_cells(nb)):
             src = _src(c)
             if c["cell_type"] == "markdown":
                 m = _HEADING.search(src)
                 section = m.group(1).strip() if m else section
             else:
-                cells.append((i, src, section))
+                calls = re.findall(r"\b((?:analysis|charts)\.\w+)\(", src)
+                expanded = "\n".join([src, *(writers[c] for c in calls if c in writers)])
+                cells.append((i, expanded, section))
         out[nb.relative_to(root).as_posix()] = cells
     return out
 

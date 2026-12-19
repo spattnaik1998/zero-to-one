@@ -25,11 +25,12 @@ from pathlib import Path
 import duckdb
 
 from .config import ROOT, Settings
+from . import lineage as evidence
 from .sources import describe, git_state, sha256
 
 ARTIFACTS = ("notes_chunks.jsonl", "notes_corrections.jsonl", "notebook_chunks.jsonl", "claims_registry.json",
              "chapter_map.json", "schema_cards.json", "figures.json", "analysis.duckdb", "indexes.duckdb")
-GATED_PATHS = ("research_analysis", "notebooks", "output", "findings_report.py", "README.md", "sources/notes", "thiel_common.py", "panels.py")
+GATED_PATHS = ("rag", "tools/capture_lineage.py", "research_data", "research_analysis", "notebooks", "output", "findings_report.py", "README.md", "sources/notes", "thiel_common.py", "panels.py")
 PANELS = Path("output") / "panels"                     # the cleaned SEC panels the re-analysis recipes read
 ATTESTATION = Path("output") / "provenance.json"
 SYNTHETIC_NAME = re.compile(r"\bFIRM \d+\b")          # how thiel_common's synthetic generators name firms
@@ -52,6 +53,7 @@ class Check:
 @dataclass
 class GateReport:
     checks: list[Check] = field(default_factory=list)
+    verified_digest: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -94,6 +96,8 @@ def check_panels(root: Path) -> Check:
     if not manifest_file.is_file():
         return Check("panels", False, f"{PANELS.as_posix()}/manifest.json is missing; run python panels.py")
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise ValueError("Malformed manifest")
     bad = []
     if manifest.get("synthetic") is not False:
         bad.append("the panels were written by a synthetic run")
@@ -222,9 +226,15 @@ def check_retrieval(candidates: Path, settings: Settings) -> Check:
 def run_gate(settings: Settings, root: Path = ROOT, allow_dirty: bool = False) -> GateReport:
     candidates = settings.build_dir / "candidates"
     report = GateReport()
+    try:
+        data = json.loads((root / "lineage.json").read_bytes())
+        evidence.verify_inputs(root, data)
+        report.add("lineage", True, data["build_id"])
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+        report.add("lineage", False, str(exc))
     report.checks.append(check_provenance(root))
     report.checks.append(check_panels(root))
-    report.checks.append(check_git_clean(root, allow_dirty))
+    report.checks.append(check_git_clean(ROOT, allow_dirty))
     missing = [a for a in ARTIFACTS if not (candidates / a).is_file()]
     if missing:
         report.add("artifacts", False, f"missing {missing}; run python -m rag ingest")
@@ -235,6 +245,8 @@ def run_gate(settings: Settings, root: Path = ROOT, allow_dirty: bool = False) -
     report.checks.append(check_index(candidates, settings))
     if report.passed:                                 # the only check that calls an API runs last
         report.checks.append(check_retrieval(candidates, settings))
+    if report.passed:
+        report.verified_digest = candidate_digest(root, candidates)
     return report
 
 
@@ -247,7 +259,17 @@ def _release_files(root: Path, candidates: Path) -> dict[str, Path]:
         for f in sorted((root / PANELS).iterdir()):
             if f.is_file():
                 files[f"panels/{f.name}"] = f
+    if (root / "lineage.json").is_file():
+        files["lineage.json"] = root / "lineage.json"
     return files
+
+
+def content_digest(files):
+    return hashlib.sha256(json.dumps({k: v["sha256"] for k, v in files.items()}, sort_keys=True).encode()).hexdigest()
+
+
+def candidate_digest(root, candidates):
+    return content_digest({k: {"sha256": sha256(v)} for k, v in _release_files(root, candidates).items()})
 
 
 def publish(settings: Settings, report: GateReport, root: Path = ROOT, make_current: bool = False) -> dict:
@@ -259,12 +281,25 @@ def publish(settings: Settings, report: GateReport, root: Path = ROOT, make_curr
     candidates = settings.build_dir / "candidates"
     files = _release_files(root, candidates)
     hashes = {name: {"sha256": sha256(p), "bytes": p.stat().st_size} for name, p in sorted(files.items())}
-    digest = hashlib.sha256(json.dumps({k: v["sha256"] for k, v in hashes.items()}, sort_keys=True).encode()).hexdigest()
+    digest = content_digest(hashes)
+    data = None
+    if "lineage.json" in files:
+        data = json.loads(files["lineage.json"].read_bytes())
+        evidence.verify_inputs(root, data)
+        if report.verified_digest != digest:
+            raise ValueError("Candidate changed since the gate")
+        if make_current:
+            raise ValueError("Promotion requires a separate evaluation")
+    elif any((root / "output").glob("h*_summary.json")):
+        raise ValueError("New research releases require lineage")
     release_id = f"r{datetime.now(timezone.utc):%Y%m%d}-{digest[:10]}"
     releases = settings.build_dir / "releases"
     existing = next((d for d in releases.glob(f"r*-{digest[:10]}") if (d / "manifest.json").is_file()), None) \
         if releases.is_dir() else None
     if existing:
+        opened = open_release(settings, existing.name)
+        if opened.manifest["content_digest"] != digest:
+            raise ValueError("Conflicting release ID")
         if make_current:
             set_current(settings, existing.name)
         return {"release_id": existing.name, "path": str(existing), "new": False}
@@ -290,10 +325,21 @@ def publish(settings: Settings, report: GateReport, root: Path = ROOT, make_curr
         "gate": [asdict(c) for c in report.checks],
         "files": hashes,
     }
+    if data:
+        manifest.update(lineage_version=2, build_id=data["build_id"], snapshot_id=data["snapshot"]["id"],
+                        snapshot_digest=data["snapshot_digest"])
+    if any(sha256(tmp / k) != v["sha256"] for k, v in hashes.items()):
+        raise ValueError("Candidate changed during publication")
     (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for p in tmp.rglob("*"):
         if p.is_file():
             p.chmod(stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
+    if data:
+        # Separate operator-controlled trust directory, outside the portable release.
+        anchor = settings.build_dir / "trusted" / (release_id + ".sha256")
+        anchor.parent.mkdir(exist_ok=True)
+        with anchor.open("x", encoding="ascii") as handle:
+            handle.write(sha256(tmp / "manifest.json"))
     tmp.rename(target)
     if make_current:
         set_current(settings, release_id)
@@ -307,7 +353,12 @@ def _force_remove(func, path, _exc):
 
 def set_current(settings: Settings, release_id: str) -> None:
     """Point new sessions at a release (also how to roll back). The release must open cleanly."""
-    open_release(settings, release_id)
+    release = open_release(settings, release_id)
+    if release.lineage:
+        from .eval.run import promotable
+        ok, reason = promotable(settings, release_id)
+        if not ok:
+            raise ValueError(reason)
     releases = settings.build_dir / "releases"
     tmp = releases / "CURRENT.tmp"
     tmp.write_text(release_id + "\n", encoding="utf-8")
@@ -337,6 +388,7 @@ class Release:
     release_id: str
     path: Path
     manifest: dict
+    lineage: dict | None = None
 
     def file(self, name: str) -> Path:
         if name not in self.manifest["files"]:
@@ -357,6 +409,8 @@ def open_release(settings: Settings, release_id: str | None = None) -> Release:
     if not manifest_file.is_file():
         raise FileNotFoundError(f"release {release_id} not found")
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise ValueError("Malformed manifest")
     present = {p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()} - {"manifest.json"}
     if present != set(manifest["files"]):
         raise ValueError(f"release {release_id} files differ from its manifest: "
@@ -364,4 +418,21 @@ def open_release(settings: Settings, release_id: str | None = None) -> Release:
     for name, meta in manifest["files"].items():
         if sha256(path / name) != meta["sha256"]:
             raise ValueError(f"release {release_id} has been modified: {name} does not match its manifest")
-    return Release(release_id, path, manifest)
+    version = manifest.get("lineage_version", 1)
+    if version not in (1, 2):
+        raise ValueError("Unsupported lineage version")
+    data = None
+    anchor = settings.build_dir / "trusted" / (release_id + ".sha256")
+    if version == 2 or anchor.exists() or "lineage.json" in present:
+        if version != 2 or not anchor.is_file() or anchor.read_text().strip() != sha256(manifest_file):
+            raise ValueError("Release manifest lacks a matching trusted record")
+        data = json.loads((path / "lineage.json").read_bytes())
+        evidence.validate(data)
+        if (data["build_id"], data["snapshot"]["id"], data["snapshot_digest"]) != (
+                manifest["build_id"], manifest["snapshot_id"], manifest["snapshot_digest"]):
+            raise ValueError("Release lineage mismatch")
+    digest = content_digest(manifest["files"])
+    if (manifest["release_id"] != release_id or manifest["content_digest"] != digest
+            or not release_id.endswith(digest[:10])):
+        raise ValueError("Release content identity mismatch")
+    return Release(release_id, path, manifest, data)

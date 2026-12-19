@@ -97,8 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--offline", action="store_true", help="treat missing API keys as warnings")
     sub.add_parser("manifest", help="write build/manifest.json")
     i = sub.add_parser("ingest", help="build candidate files in build/candidates/")
+    i.add_argument("--research-build", type=type(ROOT), default=ROOT)
     i.add_argument("what", nargs="?", choices=["notes", "notebooks", "registry", "tables", "index", "all"], default="all")
     r = sub.add_parser("release", help="run the release gate and publish an immutable corpus version")
+    r.add_argument("--research-build", type=type(ROOT), default=ROOT)
     g = r.add_mutually_exclusive_group()
     g.add_argument("--check", action="store_true", help="run the gate only; publish nothing")
     g.add_argument("--list", action="store_true", help="list published releases")
@@ -161,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "manifest":
         print(f"wrote {sources.write_manifest(settings)}")
         return 0
-    return ingest(settings, args.what)
+    return ingest(settings, args.what, args.research_build.resolve())
 
 
 def audit(settings, args) -> int:
@@ -247,13 +249,13 @@ def release(settings, args) -> int:
         from .eval.run import promotable
         target = args.promote or args.pin
         ok, why = promotable(settings, target)
-        if not ok and not args.skip_eval:
+        if not ok and (not args.skip_eval or (settings.build_dir / "releases" / target / "lineage.json").exists()):
             print(f"not served: {why}")
             return 1
         set_current(settings, target)
         print(f"CURRENT -> {target} ({why}" + ("; evaluation SKIPPED by --skip-eval" if not ok else "") + ")")
         return 0
-    report = run_gate(settings, allow_dirty=args.allow_dirty)
+    report = run_gate(settings, root=args.research_build.resolve(), allow_dirty=args.allow_dirty)
     for c in report.checks:
         print(f"[{'PASS' if c.ok else 'FAIL'}] {c.name:<11} {c.detail}")
     if not report.passed:
@@ -262,7 +264,7 @@ def release(settings, args) -> int:
     if args.check:
         print("gate passed (check only; nothing published)")
         return 0
-    r = publish(settings, report, make_current=False)
+    r = publish(settings, report, root=args.research_build.resolve(), make_current=False)
     print(f"{'published' if r['new'] else 'already published'} {r['release_id']} -> {r['path']} (not served yet)")
     print(f"next: python -m rag eval --release {r['release_id']} --baseline, "
           f"then python -m rag release --promote {r['release_id']}")
@@ -287,7 +289,7 @@ def evaluate(settings, args) -> int:
     return 0 if report["decision"]["passed"] else 1
 
 
-def ingest(settings, what: str) -> int:
+def ingest(settings, what: str, research_root=ROOT) -> int:
     from .ingest.run import (IndexBuildError, RegistryError, TablesError, ingest_index, ingest_notebooks,
                              ingest_notes, ingest_registry, ingest_tables)
     if what in ("notes", "all"):
@@ -297,13 +299,13 @@ def ingest(settings, what: str) -> int:
         for out in r["output"]:
             print(f"  -> {out}")
     if what in ("notebooks", "all"):
-        r = ingest_notebooks(settings)
+        r = ingest_notebooks(settings, research_root)
         print(f"notebooks: {r['chunks']} chunks {r['kinds']}, {r['thiel_quotes']} Thiel quotations; "
               f"per hypothesis {r['per_hypothesis']}")
         print(f"  -> {r['output']}")
     if what in ("registry", "all"):
         try:
-            r = ingest_registry(settings)
+            r = ingest_registry(settings, research_root)
         except RegistryError as e:
             print(f"registry: FAILED, {e}")
             return 1
@@ -315,7 +317,7 @@ def ingest(settings, what: str) -> int:
             print(f"  -> {out}")
     if what in ("tables", "all"):
         try:
-            r = ingest_tables(settings)
+            r = ingest_tables(settings, research_root)
         except TablesError as e:
             print(f"tables: FAILED, {e}")
             return 1
