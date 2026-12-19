@@ -1,0 +1,71 @@
+{
+  "mode": "simulation",
+  "providers": {
+    "chat": {
+      "endpoint": "https://api.anthropic.com",
+      "model": "claude-opus-5-5",
+      "region": "example",
+      "retention_days": 0,
+      "terms_ref": "example"
+    },
+    "embeddings": {
+      "endpoint": "https://api.openai.com",
+      "model": "text-embedding-3-small",
+      "region": "example",
+      "retention_days": 0,
+      "terms_ref": "example"
+    },
+    "transfer_review": "example"
+  },
+  "budget": {
+    "evaluation_usd_cents": 10000,
+    "pilot_usd_cents": 50000,
+    "warning_percent": 80
+  },
+  "access": {
+    "analysts": [
+      "demo-1",
+      "demo-2",
+      "demo-3",
+      "demo-4",
+      "demo-5",
+      "demo-6",
+      "demo-7",
+      "demo-8",
+      "demo-9",
+      "demo-10"
+    ],
+    "analyst_group": "example-analysts",
+    "operator_group": "example-operators",
+    "operators": [
+      "demo-ops"
+    ]
+  },
+  "operations": {
+    "operator": "demo-ops",
+    "escalation": "demo-escalation",
+    "audit_retention_days": 30,
+    "audit_policy_ref": "example",
+    "lookup_p50_ms": 8000,
+    "multitool_p50_ms": 25000,
+    "lookup_p95_ms": 20000,
+    "multitool_p95_ms": 60000,
+    "recipe_limit_ms": 120000,
+    "task_success_min_percent": 90,
+    "incorrect_citations_max_percent": 1,
+    "adoption_min_percent": 75,
+    "pilot_days": 14
+  },
+  "hosting": {
+    "origin": "https://pilot.example.invalid",
+    "issuer": "https://login.example.invalid/tenant",
+    "client_id": "example",
+    "groups_claim": "groups",
+    "session_minutes": 480,
+    "release_mount": "/srv/releases",
+    "audit_mount": "/srv/audit",
+    "platform": "example",
+    "region": "example",
+    "secret_reference": "example"
+  }
+}
