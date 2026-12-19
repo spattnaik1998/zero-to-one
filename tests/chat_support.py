@@ -84,9 +84,10 @@ def finished(chat: Chat, user: str, conversation_id: str, index: int = 0, timeou
 
 
 @contextmanager
-def serving(chat: Chat, users=("ana", "ben")):
+def serving(chat: Chat, users=("ana", "ben"), *, auth=None):
     """The real app on a real socket. Yields (port, auth)."""
-    auth = Auth(users)
+    if auth is None:
+        auth = Auth(users)
     ready, box = threading.Event(), {}
 
     def run():
