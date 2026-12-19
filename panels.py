@@ -44,8 +44,7 @@ def build(dependencies=None) -> dict[str, pd.DataFrame]:
     record("float_panel")
 
     fin = tc.annual_financials(YEARS)          # as filed: CIKs not yet linked to successors
-    for c in ["revenue", "op_income", "net_income", "assets"]:
-        fin[c] = pd.to_numeric(fin[c], errors="coerce").astype(float)
+    fin = tc.numeric_financials(fin)
     fin = fin[["cik", "entityName", "year", "revenue", "op_income", "net_income", "assets"]]
     record("financials")
 

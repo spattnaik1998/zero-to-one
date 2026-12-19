@@ -29,7 +29,7 @@ from .sources import describe, git_state, sha256
 
 ARTIFACTS = ("notes_chunks.jsonl", "notes_corrections.jsonl", "notebook_chunks.jsonl", "claims_registry.json",
              "chapter_map.json", "schema_cards.json", "figures.json", "analysis.duckdb", "indexes.duckdb")
-GATED_PATHS = ("notebooks", "output", "findings_report.py", "README.md", "sources/notes", "thiel_common.py", "panels.py")
+GATED_PATHS = ("research_analysis", "notebooks", "output", "findings_report.py", "README.md", "sources/notes", "thiel_common.py", "panels.py")
 PANELS = Path("output") / "panels"                     # the cleaned SEC panels the re-analysis recipes read
 ATTESTATION = Path("output") / "provenance.json"
 SYNTHETIC_NAME = re.compile(r"\bFIRM \d+\b")          # how thiel_common's synthetic generators name firms

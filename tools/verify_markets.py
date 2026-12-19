@@ -51,6 +51,7 @@ def worker(n):
 
 def run(snapshot):
     work = Path(tempfile.mkdtemp(prefix="markets-",dir=ROOT/"build"))
+    shutil.copytree(ROOT/"research_analysis", work/"research_analysis", ignore=shutil.ignore_patterns("__pycache__"))
     print(work,flush=True)
     for path in [ROOT/"thiel_common.py", *(ROOT/"notebooks").glob("0[1245]_*.ipynb"),
                  *(ROOT/"research_data"/f"{m}.py" for m in ("__init__","database","market_reader","sec_reader"))]:

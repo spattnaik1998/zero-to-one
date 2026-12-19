@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from research_analysis.transforms import numeric_financials, _final, link_successors, value_near, fix_scale_errors, soc_groups, SUCCESSOR, clean_financials
+from research_analysis.statistics import fe_ols, tail_fit, compare_tails, top_share, ccdf, wls
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "raw"
@@ -164,80 +166,6 @@ def check_against_assets(df: pd.DataFrame, years, max_ratio: float = 150.0, min_
 
 # Old CIK -> successor CIK, for reorganisations and mergers that issued a new SEC registrant.
 # Each link was checked in the float panel: the old CIK stops reporting when the new one starts.
-SUCCESSOR = {
-    1288776: 1652044,   # Google Inc. -> Alphabet Inc. (2015 holding-company reorganisation)
-    1441634: 1649338,   # Avago Technologies -> Broadcom Ltd (2016)
-    1649338: 1730168,   # Broadcom Ltd -> Broadcom Inc. (2018 redomicile)
-    64670: 1613103,     # Medtronic Inc. -> Medtronic plc (2015, Covidien deal)
-    884905: 1707925,    # Praxair -> Linde plc (2018 merger with Linde AG)
-    1001039: 1744489,   # Walt Disney Co -> new Walt Disney Co (2019, 21st Century Fox deal)
-    701221: 1739940,    # Cigna Corp -> Cigna Group (2018, Express Scripts deal)
-    29915: 1666700,     # Dow Chemical -> DowDuPont / DuPont de Nemours (2017 merger)
-    30554: 1666700,     # E. I. du Pont -> DowDuPont / DuPont de Nemours (2017 merger)
-    53669: 833444,      # Johnson Controls Inc. -> Johnson Controls International plc (2016, Tyco)
-    1545158: 1637459,   # Kraft Foods Group -> Kraft Heinz (2015)
-}
-
-
-def _final(cik):
-    seen = set()
-    while cik in SUCCESSOR and cik not in seen:
-        seen.add(cik); cik = SUCCESSOR[cik]
-    return cik
-
-
-def link_successors(df: pd.DataFrame) -> pd.DataFrame:
-    """Re-key predecessor filers to their final successor. In a year where the successor itself
-    reports, its value is used (it already includes the predecessor); otherwise predecessors'
-    values are summed (two merging firms count as one combined position)."""
-    df = df.copy()
-    df["orig_cik"] = df["cik"]
-    df["cik"] = df["cik"].map(_final)
-    own = df[df.cik == df.orig_cik]
-    pred = df[df.cik != df.orig_cik]
-    pred = pred[~pred.set_index(["cik", "year"]).index.isin(own.set_index(["cik", "year"]).index)]
-    pred = pred.groupby(["cik", "year"], as_index=False).agg(
-        entityName=("entityName", "last"), end=("end", "last"), val=("val", "sum"))
-    return pd.concat([own.drop(columns="orig_cik"), pred], ignore_index=True)
-
-
-def value_near(panel: pd.DataFrame, year: int, window=(0, -1, 1)) -> pd.Series:
-    """Each filer's value in `year`, or else in the nearest year listed in `window`
-    (offsets tried in order). Covers firms whose filing landed outside one year's frames."""
-    piv = panel.pivot_table(index="cik", columns="year", values="val", aggfunc="last")
-    out = pd.Series(np.nan, index=piv.index)
-    for off in window:
-        if year + off in piv.columns:
-            out = out.fillna(piv[year + off])
-    return out.dropna()
-
-
-def fix_scale_errors(df: pd.DataFrame, thr: float = 2.5, tol: float = 1.0):
-    """Repair filings tagged at the wrong scale (typically 1,000x too large or too small).
-
-    For each firm, the reference level is the median log10 value over its years. A value more
-    than `thr` orders of magnitude (about 300x) away from that reference is divided or multiplied
-    by 1,000; the fix is kept if the result lies within `tol` orders of magnitude of the
-    reference, otherwise the observation is dropped. Medians are recomputed after a first pass
-    so that firms with several bad years are judged against their good years."""
-    df = df.copy()
-    lv = np.log10(df.val)
-    ref = lv.groupby(df.cik).transform("median")
-    # second pass: reference from values that are not obviously off
-    good = (lv - ref).abs() < thr
-    ref2 = lv.where(good).groupby(df.cik).transform("median").fillna(ref)
-    dev = lv - ref2
-    action = pd.Series("ok", index=df.index)
-    for sign, factor in ((1, 1e-3), (-1, 1e3)):
-        cand = sign * dev > thr
-        fixed = np.log10(df.val * factor)
-        okfix = cand & ((fixed - ref2).abs() < tol)
-        df.loc[okfix, "val"] = df.loc[okfix, "val"] * factor
-        action[okfix] = "rescaled x1000" if factor > 1 else "rescaled /1000"
-        action[cand & ~okfix] = "dropped"
-    log = df.assign(action=action, deviation=dev.round(2))[action != "ok"][
-        ["cik", "entityName", "year", "val", "deviation", "action"]]
-    return df[action != "dropped"], log
 
 
 # ------------------------------------------------------------------ Y Combinator
@@ -253,7 +181,6 @@ def yc_companies() -> pd.DataFrame:
     df["team_size"] = pd.to_numeric(df["team_size"], errors="coerce")
     df["top_company"] = df["top_company"].fillna(False).astype(bool)
     return df
-
 
 
 # ------------------------------------------------------------------ Census API
@@ -319,25 +246,8 @@ def financial_panel(years, sic=None, raw=None) -> pd.DataFrame:
     revenue scale errors dropped, operating margin within +/-100%, ROA within +/-100% (else NaN).
     Predecessor CIKs are re-keyed to their successors (Google -> Alphabet etc.).
     `raw`: annual_financials(years) already loaded (the re-analysis recipes pass the released panel)."""
-    fin = annual_financials(years) if raw is None else raw.copy()
-    for c in ["revenue", "op_income", "net_income", "assets"]:
-        fin[c] = pd.to_numeric(fin[c], errors="coerce").astype(float)
-    fin["year"] = fin["year"].astype(int)
-    sic = sec_sic() if sic is None else sic
-    fin["sic"] = fin.cik.map(sic)
-    fin["cik"] = fin.cik.map(_final)
-    fin["sic"] = fin.sic.fillna(fin.cik.map(sic))
-    fin = fin.dropna(subset=["sic", "revenue"])
-    fin = fin.sort_values("revenue").groupby(["cik", "year"], as_index=False).last()   # one row per firm-year
-    s2 = fin.sic.str[:2].astype(int)
-    fin = fin[~s2.between(60, 67) & (s2 < 90) & (fin.revenue >= 1e7)].copy()
-    bad = (fin.revenue >= 1e12) | ((fin.revenue > 1e9) & (fin.revenue > 20 * fin.assets))
-    fin = fin[~bad].copy()
-    fin["op_margin"] = fin.op_income / fin.revenue
-    fin["roa"] = (fin.net_income / fin.assets.where(fin.assets > 0)).replace([np.inf, -np.inf], np.nan)
-    fin = fin[fin.op_margin.between(-1, 1)].copy()
-    fin.loc[~fin.roa.between(-1, 1), "roa"] = np.nan
-    return fin
+    return clean_financials(annual_financials(years) if raw is None else raw,
+                            sec_sic() if sic is None else sic)
 
 
 OCF_TAGS = ["NetCashProvidedByUsedInOperatingActivities",
@@ -379,37 +289,6 @@ def cash_flows(years) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ regression
-def fe_ols(df: pd.DataFrame, y: str, xs: list, fes: list, cluster: str, tol=1e-8, maxit=500):
-    """OLS of y on xs with any number of fixed effects absorbed by alternating demeaning
-    (equivalent to reghdfe), standard errors clustered by `cluster`. Returns a coefficient table."""
-    d = df[[y, *xs, *fes, cluster]].dropna().copy()
-    cols = [y, *xs]
-    Z = d[cols].astype(float)
-    if fes:
-        for _ in range(maxit):
-            prev = Z.copy()
-            for fe in fes:
-                Z = Z - Z.groupby(d[fe].values).transform("mean")
-            if np.abs(Z - prev).to_numpy().max() < tol:
-                break
-    Y, X = Z[y].values, Z[xs].values
-    if not fes:
-        X = np.column_stack([np.ones(len(X)), X]); xs = ["const", *xs]
-    XtX_inv = np.linalg.pinv(X.T @ X)
-    b = XtX_inv @ X.T @ Y
-    e = Y - X @ b
-    g = d[cluster].values
-    meat = np.zeros((X.shape[1], X.shape[1]))
-    for gi in pd.unique(g):
-        s = X[g == gi].T @ e[g == gi]
-        meat += np.outer(s, s)
-    G, N, K = len(pd.unique(g)), len(Y), X.shape[1]
-    V = XtX_inv @ meat @ XtX_inv * (G / (G - 1)) * ((N - 1) / (N - K))
-    se = np.sqrt(np.diag(V))
-    from scipy import stats
-    t = b / se
-    p = 2 * stats.t.sf(np.abs(t), G - 1)
-    return pd.DataFrame({"coef": b, "se": se, "t": t, "p": p, "n": N, "clusters": G}, index=xs)
 
 
 # ------------------------------------------------------------------ FRED
@@ -515,34 +394,6 @@ def _synthetic_px(t):
 
 
 # ------------------------------------------------------------------ stats helpers
-def tail_fit(x, xmin=None):
-    """Clauset-Shalizi-Newman (2009) maximum-likelihood power-law fit of the upper tail.
-    Returns alpha (pdf exponent), its standard error, xmin and the number of tail observations.
-    alpha near 2 corresponds to Zipf's law for firm size (Axtell 2001)."""
-    import powerlaw
-    x = np.asarray(x, float); x = x[np.isfinite(x) & (x > 0)]
-    fit = powerlaw.Fit(x, xmin=xmin, verbose=False)
-    n = int((x >= fit.xmin).sum())
-    return {"alpha": fit.power_law.alpha, "se": fit.power_law.sigma, "xmin": fit.xmin, "n_tail": n,
-            "fit": fit}
-
-
-def compare_tails(fit):
-    """Likelihood-ratio test of power law vs lognormal (positive R favours power law)."""
-    R, p = fit.distribution_compare("power_law", "lognormal", normalized_ratio=True)
-    return {"R_pl_vs_lognormal": R, "p": p}
-
-
-def top_share(x, k=None, frac=None):
-    x = np.sort(np.asarray(x, float))[::-1]
-    if frac is not None:
-        k = max(1, int(round(frac * len(x))))
-    return x[:k].sum() / x.sum()
-
-
-def ccdf(x):
-    x = np.sort(np.asarray(x, float))
-    return x, 1 - np.arange(len(x)) / len(x)
 
 
 # ------------------------------------------------------------------ output
@@ -697,58 +548,6 @@ def aioe_scores() -> pd.Series:
         return _synthetic_h8()["aioe"]
     from research_data.labor_reader import current
     return current().exposure()
-
-
-def soc_groups(codes2010, codes2018, xwalk: pd.DataFrame) -> tuple[dict, dict]:
-    """Assign SOC 2010 and SOC 2018 codes to stable groups: connected components of the crosswalk.
-    Codes absent from the crosswalk that end in 0 (OEWS aggregates such as 29-1060) join every
-    code sharing their first five digits. Returns two dicts code -> group id."""
-    parent = {}
-
-    def find(a):
-        parent.setdefault(a, a)
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]; a = parent[a]
-        return a
-
-    def union(a, b):
-        parent[find(a)] = find(b)
-
-    for a, b in zip(xwalk.soc2010, xwalk.soc2018):
-        union("A" + a, "B" + b)
-    side_codes = {"A": set(xwalk.soc2010), "B": set(xwalk.soc2018)}
-    for side, codes in (("A", codes2010), ("B", codes2018)):
-        for c in set(codes):
-            if c in side_codes[side]:
-                continue
-            kids = [k for k in side_codes[side] if c.endswith("0") and k[:6] == c[:6]]
-            for k in kids:
-                union(side + c, side + k)
-            if not kids:
-                find(side + c)                       # stays on its own (matched only if the code is unchanged)
-    # unchanged codes not in the crosswalk: link A:x with B:x
-    for c in set(codes2010) & set(codes2018):
-        if c not in side_codes["A"] and c not in side_codes["B"]:
-            union("A" + c, "B" + c)
-    g10 = {c: find("A" + c) for c in set(codes2010)}
-    g18 = {c: find("B" + c) for c in set(codes2018)}
-    return g10, g18
-
-
-def wls(y, X, w, names):
-    """Weighted least squares with heteroskedasticity-robust (HC1) standard errors."""
-    from scipy import stats
-    X = np.column_stack([np.ones(len(y)), X]); w = np.asarray(w, float) / np.mean(w)
-    sw = np.sqrt(w); Xw, yw = X * sw[:, None], np.asarray(y) * sw
-    XtX_inv = np.linalg.inv(Xw.T @ Xw)
-    b = XtX_inv @ Xw.T @ yw
-    e = yw - Xw @ b
-    n, k = Xw.shape
-    V = XtX_inv @ (Xw.T * e**2) @ Xw @ XtX_inv * n / (n - k)
-    se = np.sqrt(np.diag(V))
-    p = 2 * stats.t.sf(np.abs(b / se), n - k)
-    r2 = 1 - (e @ e) / (((yw - np.average(y, weights=w) * sw) ** 2).sum())
-    return pd.DataFrame({"x": ["const", *names], "coef": b, "se": se, "p": p, "n": n, "r2": r2})
 
 
 def _synthetic_h8():

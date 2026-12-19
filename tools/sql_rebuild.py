@@ -13,7 +13,29 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def worker(job):
+def frame_evidence(scope):
+    """Ordered index, schema, missingness and values for notebook intermediates."""
+    import hashlib
+    import pandas as pd
+    result = {}
+    for name, value in scope.items():
+        if not isinstance(value, (pd.Series, pd.DataFrame)):
+            continue
+        frame = value.to_frame() if isinstance(value, pd.Series) else value
+        digest = hashlib.sha256()
+        for part in [frame.index, *[col for _, col in frame.items()]]:
+            try:
+                hashed = pd.util.hash_pandas_object(part, index=False)
+            except TypeError:
+                hashed = pd.util.hash_pandas_object(part.astype(str), index=False)
+            digest.update(hashed.values.tobytes())
+        result[name] = dict(rows=len(frame), columns=list(map(str, frame.columns)),
+                            types=list(map(str, frame.dtypes)), nulls=frame.isna().sum().tolist(),
+                            index=list(map(str, frame.index.names)), digest=digest.hexdigest())
+    return result
+
+
+def guard():
     work = Path.cwd()
     sys.path.insert(0,str(work))
     platform.uname()
@@ -37,18 +59,30 @@ def worker(job):
 
     sys.addaudithook(audit)
     import thiel_common as tc
-    from research_data import sec_reader, market_reader, labor_reader
     tc.load_env = tc._need = tc.fred = tc.bls_series = tc._fred_raw = block
     snapshot = int(os.environ["THIEL_SQL_SNAPSHOT"])
     if tc.SYNTHETIC:
         block()
+    return snapshot, violations, block
+
+
+def worker(job):
+    checks = guard()
     if job.suffix==".py":
         scope = runpy.run_path(str(job),run_name="__main__")
     else:
         scope = dict(__name__="__main__",display=print)
+        frames = {}
         for i,c in enumerate(json.loads(job.read_bytes())["cells"]):
             if c["cell_type"]=="code":
                 exec(compile("".join(c["source"]),f"{job} cell {i}","exec"),scope)
+                frames[str(i)] = frame_evidence(scope)
+        Path(job.stem+".frames.json").write_text(json.dumps(frames))
+    record_inputs(job, scope, *checks)
+
+
+def record_inputs(job, scope, snapshot, violations, block):
+    from research_data import sec_reader, market_reader, labor_reader
     inputs = {}
     economy = scope.get("economy")
     for module in (sec_reader,market_reader,labor_reader):
@@ -72,9 +106,39 @@ def worker(job):
                                                             violations=violations),indent=2))
 
 
-def build(snapshot):
+def kernel_worker(job):
+    """Run one real kernel with the same guard and evidence as the script worker."""
+    import nbformat
+    from nbclient import NotebookClient
+    from jupyter_client import KernelManager
+
+    nb = nbformat.read(job, as_version=4)
+    code = nbformat.v4.new_code_cell
+    cells = [code(f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+                  "import sql_rebuild as _audit\n"
+                  "_checks = _audit.guard()\n_frames = {}")]
+    for i, cell in enumerate(nb.cells):
+        cells.append(cell)
+        if cell.cell_type == "code":
+            cells.append(code(f"_frames['{i}'] = _audit.frame_evidence(globals())"))
+    cells.append(code(f"_job = _audit.Path({str(job)!r})\n"
+                      "_audit.record_inputs(_job, globals(), *_checks)\n"
+                      "_audit.Path(_job.stem+'.frames.json').write_text(_audit.json.dumps(_frames))"))
+    nb.cells = cells
+    manager = KernelManager(kernel_name="python3")
+    manager.kernel_spec.argv[0] = sys.executable
+    client = NotebookClient(nb, km=manager, timeout=1800, startup_timeout=180)
+    try:
+        client.execute()
+    finally:
+        if manager.has_kernel:
+            manager.shutdown_kernel(now=True)
+
+
+def build(snapshot, kernels=False):
     (ROOT/"build").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="sql-rebuild-",dir=ROOT/"build"))
+    shutil.copytree(ROOT/"research_analysis", work/"research_analysis", ignore=shutil.ignore_patterns("__pycache__"))
     print(work,flush=True)
     jobs = [p.relative_to(ROOT) for p in sorted((ROOT/"notebooks").glob("0[1-8]_*.ipynb"))]
     if len(jobs)!=8:
@@ -93,7 +157,8 @@ def build(snapshot):
 
     def run(job):
         with (work/(job.stem+".log")).open("wb") as log:
-            rc = subprocess.run([sys.executable,"-s",__file__,"--worker",str(job)],
+            mode = "--kernel" if kernels and job.suffix == ".ipynb" else "--worker"
+            rc = subprocess.run([sys.executable,"-s",__file__,mode,str(job)],
                                 cwd=work,env=env,stdout=log,stderr=subprocess.STDOUT).returncode
         print(job,rc,flush=True)
         return rc
@@ -106,7 +171,9 @@ def build(snapshot):
 
 
 if __name__=="__main__":
-    if sys.argv[1]=="--worker":
+    if sys.argv[1] == "--kernel":
+        kernel_worker(Path(sys.argv[2]))
+    elif sys.argv[1]=="--worker":
         worker(Path(sys.argv[2]))
     else:
-        build(int(sys.argv[1]))
+        build(int(sys.argv[1]), "--kernels" in sys.argv)

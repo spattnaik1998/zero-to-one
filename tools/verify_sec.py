@@ -59,6 +59,7 @@ def check(folder):
 def run(snapshot):
     (ROOT/"build").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="sec-sql-",dir=ROOT/"build"))
+    shutil.copytree(ROOT/"research_analysis", work/"research_analysis", ignore=shutil.ignore_patterns("__pycache__"))
     print(work,flush=True)
     for name in ("thiel_common.py","panels.py","research_data/__init__.py",
                  "research_data/database.py","research_data/sec_reader.py"):

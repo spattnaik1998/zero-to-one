@@ -65,7 +65,7 @@ def replay():
     print(base, flush=True)
     for file in ("thiel_common.py", "panels.py", "findings_report.py"):
         shutil.copy2(ROOT / file, base)
-    for folder in ("reference", "data/raw", "notebooks"):
+    for folder in ("reference", "data/raw", "notebooks", "research_analysis"):
         shutil.copytree(ROOT / folder, base / folder)
     # Replay the frozen helpers and notebooks so SQL cutovers cannot alter legacy reads.
     archive_path = ROOT / "build/step1/final-retained.zip"

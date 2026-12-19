@@ -115,6 +115,7 @@ def compare(work):
 def run(snapshot):
     (ROOT/"build").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="h6-sql-",dir=ROOT/"build"))
+    shutil.copytree(ROOT/"research_analysis", work/"research_analysis", ignore=shutil.ignore_patterns("__pycache__"))
     print(work, flush=True)
     for item in [NOTEBOOK, Path("thiel_common.py"), Path("research_data/__init__.py"),
                  Path("research_data/database.py"), Path("research_data/economic_reader.py")]:

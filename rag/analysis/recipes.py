@@ -13,6 +13,11 @@ the sandbox (rag/analysis/sandbox.py), never in the serving process.
 """
 from __future__ import annotations
 
+from research_analysis.statistics import fe_ols, tail_fit, top_share
+from research_analysis.transforms import (
+    clean_financials, competition_sample, expense_intensity, h1_end_year, value_near,
+)
+
 import gzip
 import io
 import math
@@ -153,7 +158,6 @@ def _years(params, lo_key="first_year", hi_key="last_year"):
 
 
 def _regression(df, y, xs, fes, cluster="cik") -> pd.DataFrame:
-    import thiel_common as tc
     d = df.dropna(subset=[y, *xs])
     firms, obs = d[cluster].nunique(), len(d)
     if firms < MIN_FIRMS or obs < MIN_OBS:
@@ -162,7 +166,7 @@ def _regression(df, y, xs, fes, cluster="cik") -> pd.DataFrame:
     for x in xs:
         if d[x].nunique() < 2:
             raise RecipeError(f"{x} does not vary in this sample, so its effect cannot be estimated")
-    return tc.fe_ols(d, y, xs, fes, cluster)
+    return fe_ols(d, y, xs, fes, cluster)
 
 
 def _coef(t: pd.DataFrame, x: str, prefix: str = "") -> dict:
@@ -171,16 +175,10 @@ def _coef(t: pd.DataFrame, x: str, prefix: str = "") -> dict:
 
 
 # ---------------------------------------------------------------- H1
-def h1_end_year(panel: pd.DataFrame) -> int:
-    """The notebook's end year: the last with at least 90% of the prior three years' median count of
-    filers (late filers leave the newest year incomplete)."""
-    counts = panel.groupby("year").size()
-    ok = [y for y in counts.index if y < 2013 or counts[y] >= 0.9 * counts.loc[y - 3:y - 1].median()]
-    return int(max(ok))
+
 
 
 def h1_wealth_creation(p: Panels, base_year: int, end_year: int | None, min_base_value_m: float) -> Result:
-    import thiel_common as tc
     panel = p.floats()
     end_max = h1_end_year(panel)
     end = end_max if end_year is None else end_year
@@ -188,8 +186,8 @@ def h1_wealth_creation(p: Panels, base_year: int, end_year: int | None, min_base
         raise RecipeError(f"end_year can be at most {end_max}: later years are incomplete because of late filers")
     if end <= base_year:
         raise RecipeError(f"end_year ({end}) must be after base_year ({base_year})")
-    a_all = tc.value_near(panel, base_year, (0, -1, 1))
-    b = tc.value_near(panel, end, (0, -1))
+    a_all = value_near(panel, base_year, (0, -1, 1))
+    b = value_near(panel, end, (0, -1))
     a = a_all[a_all >= min_base_value_m * 1e6]
     if len(a) < MIN_FIRMS:
         raise RecipeError(f"only {len(a)} firms in the {base_year} cohort; lower min_base_value_m")
@@ -249,7 +247,6 @@ def _log_sample(n: int, points: int = 300) -> list[int]:
 
 
 def h1_tail(p: Panels, top_n: int, first_year: int, last_year: int | None, split_year: int) -> Result:
-    import thiel_common as tc
     panel = p.floats()
     end_max = h1_end_year(panel)
     last = end_max if last_year is None else last_year
@@ -264,9 +261,9 @@ def h1_tail(p: Panels, top_n: int, first_year: int, last_year: int | None, split
         v = g.val.values
         if len(v) < top_n:
             raise RecipeError(f"{y} has only {len(v)} filers; lower top_n")
-        f = tc.tail_fit(v, xmin=np.sort(v)[-top_n])
+        f = tail_fit(v, xmin=np.sort(v)[-top_n])
         rows.append({"year": int(y), "n_firms": len(v), "alpha": f["alpha"], "alpha_se": f["se"],
-                     "top10_share_pct": 100 * tc.top_share(v, k=10), "top1pct_share_pct": 100 * tc.top_share(v, frac=0.01)})
+                     "top10_share_pct": 100 * top_share(v, k=10), "top1pct_share_pct": 100 * top_share(v, frac=0.01)})
     dist = pd.DataFrame(rows).set_index("year")
     pre, post = dist.loc[first_year:split_year], dist.loc[split_year + 1:last]
     values = {"top_n": top_n, "first_year": first_year, "last_year": last, "split_year": split_year,
@@ -288,31 +285,7 @@ def h1_tail(p: Panels, top_n: int, first_year: int, last_year: int | None, split
 
 # ---------------------------------------------------------------- H2
 def _h2_firms(p: Panels) -> pd.DataFrame:
-    """The H2 notebook's firm-year panel (Part B), before any industry or year filter."""
-    fin = p.financials()
-    fin["sic"] = fin.cik.map(p.sic())
-    fin = fin.dropna(subset=["sic", "revenue"])
-    s2 = fin.sic.str[:2].astype(int)
-    fin = fin[~s2.between(60, 67) & (s2 < 90) & (fin.revenue >= 1e7)].copy()
-    bad = (fin.revenue >= 1e12) | ((fin.revenue > 1e9) & (fin.revenue > 20 * fin.assets))
-    fin = fin[~bad].copy()
-    fin["op_margin"] = fin.op_income / fin.revenue
-    fin["roa"] = (fin.net_income / fin.assets.where(fin.assets > 0)).replace([np.inf, -np.inf], np.nan)
-    fin = fin[fin.op_margin.between(-1, 1)].copy()
-    fin.loc[~fin.roa.between(-1, 1), "roa"] = np.nan
-    fin["ind_year"] = fin.sic + "_" + fin.year.astype(str)
-    fin["sector_year"] = fin.sic.str[:2] + "_" + fin.year.astype(str)
-    tot = fin.groupby("ind_year").revenue.transform("sum")
-    nfirm = fin.groupby("ind_year").revenue.transform("size")
-    fin["share"] = fin.revenue / tot
-    fin = fin[nfirm >= 3].copy()
-    fin["rank"] = fin.groupby("ind_year").revenue.rank(ascending=False, method="first")
-    fin["leader"] = (fin["rank"] == 1).astype(float)
-    fin["dominant"] = (fin.share >= 0.5).astype(float)
-    fin["log_rev"] = np.log(fin.revenue.to_numpy(dtype=float))
-    fin["post"] = (fin.year >= 2015).astype(float)
-    fin["share_x_post"] = fin.share * fin.post
-    return fin
+    return competition_sample(p.financials(), p.sic())[0]
 
 
 H2_SPECS = {
@@ -407,13 +380,11 @@ def h2_industry_margin(p: Panels, sic_codes, first_year: int, last_year: int) ->
 
 # ---------------------------------------------------------------- H3
 def _h3_firms(p: Panels) -> pd.DataFrame:
-    import thiel_common as tc
-    fin = tc.financial_panel(range(YEARS[0], YEARS[1] + 1), sic=p.sic(), raw=p.financials())
+    fin = clean_financials(p.financials(), p.sic())
     return fin[fin.assets >= 1e7].copy()
 
 
 def h3_decile_persistence(p: Panels, years_later: int, first_year: int, last_year: int, sic_codes) -> Result:
-    import thiel_common as tc
     a, b = _years({"first_year": first_year, "last_year": last_year})
     k = years_later
     fin = _h3_firms(p)
@@ -442,7 +413,7 @@ def h3_decile_persistence(p: Panels, years_later: int, first_year: int, last_yea
     d = d[d.x.between(d.x.quantile(0.01), d.x.quantile(0.99))]
     if d.cik.nunique() < MIN_FIRMS:
         raise RecipeError("too few firms to estimate how much of a profitability gap survives; widen the sample")
-    r = tc.fe_ols(d, "y", ["x"], [], "cik")
+    r = fe_ols(d, "y", ["x"], [], "cik")
     values = {"years_later": k, "base_years": f"{bases[0]}-{bases[-1]}",
               "still_top_decile_pct": pers.still_top_decile_pct.mean(), "below_median_pct": pers.below_median_pct.mean(),
               "no_longer_in_data_pct": pers.no_longer_in_data_pct.mean(),
@@ -505,13 +476,9 @@ def h3_top_survival(p: Panels, top_n: int, years_later: int, base_year: int) -> 
 # ---------------------------------------------------------------- H7
 def _h7_firms(p: Panels) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The H7 notebook's panel `d` and its firm-years reporting both S&M and R&D (`both`)."""
-    import thiel_common as tc
-    fin = tc.financial_panel(range(YEARS[0], YEARS[1] + 1), sic=p.sic(), raw=p.financials())
+    fin = clean_financials(p.financials(), p.sic())
     d = fin.merge(p.expense_tags(), on=["cik", "year"], how="left")
-    d["sm_int"] = d.sm / d.revenue
-    d["rd_int"] = d.rd / d.revenue
-    both = d[(d.sm > 0) & (d.rd > 0) & d.sm_int.between(0, 3) & d.rd_int.between(0, 3)].copy()
-    return d, both
+    return expense_intensity(d)
 
 
 def h7_intensity(p: Panels, sic_codes, first_year: int, last_year: int, min_revenue_bn: float) -> Result:

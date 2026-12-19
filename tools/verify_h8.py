@@ -96,6 +96,7 @@ def compare(work):
 
 def run(snapshot):
     work = Path(tempfile.mkdtemp(prefix="h8-sql-",dir=ROOT/"build"))
+    shutil.copytree(ROOT/"research_analysis", work/"research_analysis", ignore=shutil.ignore_patterns("__pycache__"))
     print(work,flush=True)
     for item in [NB,Path("thiel_common.py"),*(Path("research_data")/f"{m}.py"
                  for m in ("__init__","labor_reader","economic_reader","database"))]:

@@ -50,7 +50,7 @@ FRED_API_KEY=...                           # https://fred.stlouisfed.org/docs/ap
 
 ## Running
 
-Run the notebooks in order (Kernel → Restart & Run All), or headless:
+Each notebook calls the [research analysis package](research_analysis/README.md). Start with a fresh kernel and run all cells in order. For a headless run use the following command.
 
 ```bash
 jupyter nbconvert --to notebook --execute --inplace notebooks/01_H1_power_law.ipynb
