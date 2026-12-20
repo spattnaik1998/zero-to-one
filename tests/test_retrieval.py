@@ -28,6 +28,10 @@ def test_documents_carry_context_and_metadata(candidates):
                                                  "rank_2025 (float64; 2.0 to 221.0)")
     assert docs["figure:h1_fig1_ccdf"].embed_text.startswith("H1 The power law. Figure h1_fig1_ccdf")
     assert docs["nb-h3-002"].meta["kind"] == "caveat" and docs["note-09-01"].meta["chapter"] == 9
+    caveat = docs["nb-h3-002"]
+    assert "(caveat: study limitations)" in caveat.embed_text
+    assert caveat.embed_text.endswith(caveat.text)
+    assert "(caveat: study limitations)" not in caveat.text
 
 
 def test_build_and_search(candidates, hash_embedder, tmp_path):

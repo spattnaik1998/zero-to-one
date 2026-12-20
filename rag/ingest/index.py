@@ -67,6 +67,9 @@ def analysis_docs(candidates: Path) -> list[Doc]:
     for c in read_jsonl(candidates / "notebook_chunks.jsonl"):
         where = _context(f'{c["hypothesis"]} {titles.get(c["hypothesis"], "")}'.strip(), c["sub_claim"], c["section"])
         who = "Thiel, quoted in the claim" if c["voice"] == "thiel" else c["kind"]
+        if who == "caveat":
+            # Include the common search term without changing citable notebook text.
+            who = "caveat: study limitations"
         out.append(Doc("analysis", c["id"], c["text"], f"{where} ({who}): {c['text']}",
                        {k: c[k] for k in ("hypothesis", "sub_claim", "kind", "voice", "section", "cell",
                                           "cell_type", "chapters", "notebook")}))
