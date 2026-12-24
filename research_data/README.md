@@ -221,6 +221,27 @@ Run from the repository root with the project virtual environment. Use Windows a
 
 ### Inspect each load
 
+Run [freshness.sql](sql/freshness.sql) in SSMS with the research database selected.
+The research_builder role can run the entire batch. It uses session temp tables
+and returns three grids. Check the active and latest sealed IDs first. A
+REVIEW_CANDIDATE result describes a different or unactivated snapshot. The
+second grid groups policy limits and missing owners by provider. The third
+identifies each requested input, resolved provider, parse and latest attempt.
+Use requested_id for reconciliation, including fallback and empty selections.
+
+| Evidence | Interpretation |
+|---|---|
+| latest_period | Last period present, even if its value is missing. Dates, quarters and years retain their precision. YC shows launch dates. Grouped IPO statistics and undated references have no observation period. |
+| imported_utc | Time SQL stored the asset. Retained files can have an import time without a verified retrieval time. |
+| retrieved_utc | Recorded provider retrieval for the selected asset. Missing evidence leaves freshness UNKNOWN, even with a passing quality check. |
+| max_age_days and due_utc | Effective age threshold and deadline. Seeded limits are provisional. MANUAL_REVIEW requires owner review. NO_POLICY needs configuration. |
+| failed_latest_attempt | Investigate the latest failed request even if previous data is still fresh. Use health.sql for earlier failures. |
+
+Review missing owners, stale data, future timestamps and missing retrieval evidence
+separately. Preserve expected-empty rows. Confirm refresh limits with source owners
+before scheduling anything. Only use verified acquisition evidence to establish age.
+After an authorized provider refresh, recheck the selected snapshot and its deadlines.
+
 Open [health.sql](sql/health.sql) in SSMS on ZeroToOneResearch. Compare the active ID with the latest sealed ID in the summary. A newly sealed candidate can appear here before approval. Review provider totals, partition details and failed validation rows. Inspect quality.freshness_policy and quality.partition_policy for thresholds and expected empty partitions. Assign owners and confirm provisional limits before scheduling refreshes.
 
 UNKNOWN means there is no trustworthy acquisition time. Never substitute migration time. A fresh download can still contain old observations. Check coverage separately. Investigate duplicate keys, unexpected empties, missing rows, failed attempts, stale dates and absolute row changes at the configured threshold (initially 20%). Null counts cover selected fields and can include legitimate missing values.
