@@ -1,0 +1,67 @@
+# O04 operator handover draft
+
+**Hold deployment and enrollment.** This is a local rehearsal. Keep the result private.
+Run `python -I tools/handover.py <new-folder-name>` from the repository root using
+the SQL environment. Open HANDOVER.md in the new folder under build. The links below
+resolve in that generated copy. Preserve each run separately. Record real names,
+dates, contacts and approval references only in a restricted copy of the register.
+Never include keys, tokens, backup credentials or analyst transcripts.
+
+## 1. Confirm the data boundary
+
+- [ ] Compare [columns](columns.csv) to the [field glossary](../../research_data/design/dictionary.md).
+  The CSV describes installed tables and views, types, lengths, nullability and defaults.
+  The glossary explains identifiers and units. Use the installed schema for physical names.
+- [ ] Inspect [dataset selections](datasets.csv). Each requested_id identifies a requested
+  input in snapshot 4. Use parse_id and resolution to trace the selected response including
+  fallback. Destination names the raw table. Source rows and parsed facts may differ.
+  Never join on provider alone. See [lineage](../../research_data/sql/inspect_lineage.sql).
+- [ ] Reconcile 331 passing and 25 expected empty selections. All 356 lack retrieval times
+  and named owners. Ask each source steward to confirm coverage, use rights, retrieval
+  evidence and review interval before claiming currency. Import time cannot establish age.
+  Review [freshness](../../research_data/sql/freshness.sql) before refresh. Keep provider
+  keys with ingestion. Builders read approved SQL snapshots. Chat reads release files.
+
+## 2. Resolve access and contact gaps
+
+- [ ] Assign each [register](register.csv) row a primary, deputy, private contact route,
+  due date, decision date, approver and evidence reference. Verify escalation coverage
+  and run a test notification with permission before launch. Blank means unresolved.
+  Apply [P01 review](../../tools/PILOT.md) with the client. Example values grant no rights.
+- [ ] Separate SQL loader and builder, DBA and release operator. Restrict the audit mount.
+  Test SSO group removal, analyst isolation, operator exclusion and expiry using
+  [local staging](../../tools/LOCAL_STAGING.md) before client testing. Obtain explicit
+  authorization before any provider use. Stop on cost, transfer or retention uncertainty.
+- [ ] For exposure or unsafe advice close access, preserve restricted evidence, notify
+  security and the duty operator, then follow [issue triage](../../tools/ANALYST_REHEARSAL.md).
+  Route stale or conflicting data to the steward and DBA. Route outages to platform support.
+  Escalate unanswered incidents to the sponsor. With no confirmed contact keep access closed.
+
+## 3. Review recovery and rehearse rollback
+
+- [ ] Confirm [restore](../../build/p02/restore.log) and [replay](../../build/p02/replay.log)
+  against the [P02 inventory](../../build/p02/evidence.json). These are historical drills.
+  Confirm an independently retained backup, archive digest, tested recovery time and
+  acceptable data loss with the DBA and service owner before cutover.
+- [ ] For corruption stop writes and isolate the catalog. Follow Recovery drill in the
+  [SQL runbook](../../research_data/README.md). Restore separately with unused paths,
+  verify checksums, CHECKDB, schema, roles, history and default reads. Preserve the primary.
+  For a bad activation use the same runbook's approval procedure with the observed current
+  ID and a previously approved target. Stop on drift. Restart readers and verify lineage.
+- [ ] For a release fault close sessions and preserve audit logs. Follow
+  [runtime recovery](../../tools/STAGING.md) with the last approved matching code and
+  archive in a fresh location. Verify the independent digest and replay five records,
+  reject damaged and cross-user resumes, then repeat authenticated smoke and check alerts.
+  SQL activation does not change the chat release. No approved production rollback pair
+  is evidenced. Keep service disabled until an approved pair passes and reopening is authorized.
+
+## 4. Decide whether to proceed
+
+- [ ] Review the [simulation rejection](../../build/p02/p03/decision.json) against the
+  [frozen rehearsal](../../build/p02/p03/freeze.json). A later preliminary provider trial
+  is incomplete. Neither qualifies for promotion. Obtain P01 decisions and budget,
+  freeze the intended release, pass full P03 with matched evidence and authenticated smoke.
+- [ ] P04 requires sponsor approval and actual pilot evidence. Retain legacy reads.
+  P05 owns remediation review, acceptance, retirement decisions and dated sign-off.
+  Record the rehearsal outcome in [checks](checks.json). Never treat a passed offline
+  check as permission to promote.
