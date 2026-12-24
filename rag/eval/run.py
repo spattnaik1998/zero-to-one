@@ -49,7 +49,7 @@ THRESHOLDS = {                     # blocking (spec 10); anything else in the re
 }
 # what decides an answer or its score; editing any of them makes an evaluation out of date
 EVALUATED_CODE = ("agent/orchestrator.py", "agent/verifier.py", "agent/render.py", "tools/toolset.py", "retrieval.py", "units.py",
-                  "ingest/embed.py", "eval/golden.py", "eval/reading.py", "eval/run.py",
+                  "ingest/embed.py", "eval/golden.py", "eval/reading.py", "eval/run.py", "eval/meter.py",
                   "analysis/recipes.py", "analysis/sandbox.py", "analysis/worker.py", "../thiel_common.py")
 BASELINE_METRICS = ("numeric_accuracy", "voice_accuracy")   # B1 must beat B0 on each
 # citation precision is near the ceiling for both systems, where one off-topic citation would decide
@@ -104,7 +104,8 @@ class Budget:
     """Stops starting new questions once the run has spent `limit` dollars, or after an account-level
     error (no credit, a bad key, no permission) that every later request would hit too."""
 
-    def __init__(self, limit: float):
+    def __init__(self, limit: float, meter=None):
+        self.meter = meter
         self.limit, self.spent, self.lock = limit, 0.0, threading.Lock()
         self.aborted: str | None = None
 
@@ -118,9 +119,13 @@ class Budget:
 
     @property
     def exhausted(self) -> bool:
+        if self.meter is not None and self.meter.stop:
+            return True
         return self.spent >= self.limit or self.aborted is not None
 
     def skip_reason(self) -> str:
+        if self.meter is not None and self.meter.stop:
+            return self.meter.stop
         return f"skipped: run stopped ({self.aborted})" if self.aborted else "skipped: cost limit reached"
 
 
@@ -438,7 +443,7 @@ def decide(b1: dict, authz: list[dict], b0: dict | None, full: bool) -> dict:
 # ---------------------------------------------------------------- one evaluation, end to end
 def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | None = None,
              categories: tuple[str, ...] = (), workers: int = 4, max_cost: float = 40.0,
-             out_dir: Path | None = None, settings=None, items=golden.ITEMS) -> dict:
+             out_dir: Path | None = None, settings=None, items=golden.ITEMS, meter=None) -> dict:
     toolset = base_session.toolset
     con = duckdb.connect(str(toolset.release.file("analysis.duckdb")), read_only=True)
     try:
@@ -454,7 +459,7 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         con.close()
     full_digest = golden.golden_digest(resolved)
     full = len(chosen) == len(resolved) and items is golden.ITEMS
-    budget = Budget(max_cost)
+    budget = Budget(max_cost, meter)
     started = datetime.now(timezone.utc)
     system = system_fingerprint(base_session.model, base_session.provider, base_session.effort)
     b1 = run_agent(base_session, chosen, workers, budget)
@@ -476,6 +481,18 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         "decision": decide(m1, authz, m0, full),
         "thresholds": THRESHOLDS,
     }
+    if meter is not None:
+        usage = meter.summary()
+        from .meter import reconcile
+        recorded = reconcile(meter.path)
+        if any(usage[k] != recorded[k] for k in ("attempts", "spent_usd", "unresolved_usd")):
+            raise ValueError("Request ledger and run disagree")
+        report["accounting"] = usage
+        report["spent_usd"] = usage["spent_usd"]
+        report["stopped"] = usage["stopped"] or budget.aborted
+        if report["stopped"] or usage["unresolved_usd"]:
+            report["decision"]["passed"] = False
+            report["decision"]["gates"].append(dict(gate="accounting", ok=False, detail="run stopped"))
     if out_dir is not None:
         kind = "full" if full and baseline else "trial"
         run_dir = out_dir / "runs" / f"{started:%Y%m%dT%H%M%S}-{kind}-{uuid.uuid4().hex[:6]}"
@@ -487,7 +504,7 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
             for r in b1 + (b0 or []):
                 f.write(json.dumps(r.__dict__, ensure_ascii=False, default=str) + "\n")
         (run_dir / "golden_set.json").write_text(golden.as_json(resolved), encoding="utf-8")
-        if kind == "full" and _all_answered(m1) and _all_answered(m0):
+        if kind == "full" and not report["stopped"] and _all_answered(m1) and _all_answered(m0):
             tmp = out_dir / "report.json.tmp"             # pass or fail, the latest complete run is the one that counts
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(out_dir / "report.json")
@@ -521,6 +538,12 @@ def validate_evaluation(report, release, embedding_model):
         raise ValueError("Evaluation belongs to different release evidence")
     if embedding_model != release.manifest["models"]["embedding_model"] or str(embedding_model).startswith("offline-"):
         raise ValueError("Embedding configuration mismatch or offline validation only")
+    if "accounting" in report:
+        usage = report["accounting"]
+        if (usage.get("stopped") or usage.get("unresolved_usd") != 0
+                or usage.get("spent_usd") != report.get("spent_usd")
+                or not 0 <= report["spent_usd"] <= report["max_cost_usd"]):
+            raise ValueError("Evaluation accounting incomplete")
     if report.get("stopped") or not report.get("full_golden_set") or not report.get("B0") or not report.get("B1"):
         raise ValueError("Incomplete evaluation")
     if report.get("expires_utc") and datetime.fromisoformat(report["expires_utc"]) <= datetime.now(timezone.utc):

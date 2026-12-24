@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--category", action="append", default=[], choices=list(("verdict", "numeric", "chapter",
                    "method", "cross", "adversarial", "reanalysis")), help="only these categories (a trial; cannot promote)")
     e.add_argument("--workers", type=int, default=4, help="questions answered in parallel")
-    e.add_argument("--max-cost", type=float, default=40.0, help="stop starting questions after this many USD")
+    e.add_argument("--max-cost", type=float, default=40.0, help="USD allowance for estimated chat and embedding requests")
     e.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], default="medium")
     r.add_argument("--allow-dirty", action="store_true", help="allow uncommitted release inputs (local trials)")
     a = sub.add_parser("ask", help="answer a question with the agent")
@@ -272,18 +272,20 @@ def release(settings, args) -> int:
 
 
 def evaluate(settings, args) -> int:
-    import anthropic
+    import uuid
+    from .eval.meter import Meter
 
     from .agent import orchestrator
     from .eval.run import Baseline, evaluate as run_eval, print_report, report_dir
     session = orchestrator.open_session(settings, args.release, effort=args.effort)
-    # one dropped question makes a paid run incomplete, so retry harder than when serving
-    session.client = anthropic.Anthropic(api_key=settings.anthropic_api_key, max_retries=6)
+    out = report_dir(settings, session.release_id)
+    meter = Meter(args.max_cost, out / ("usage-" + uuid.uuid4().hex + ".jsonl"))
+    meter.attach(session)
     baseline = Baseline(session.toolset, session.client, settings.claude_model,
                         effort=args.effort) if args.baseline else None
     report = run_eval(session, baseline=baseline, limit=args.limit, categories=tuple(args.category),
                       workers=args.workers, max_cost=args.max_cost, settings=settings,
-                      out_dir=report_dir(settings, session.release_id))
+                      out_dir=out, meter=meter)
     print_report(report)
     print(f"report: {report_dir(settings, session.release_id) / report['run'] / 'report.json'}")
     return 0 if report["decision"]["passed"] else 1

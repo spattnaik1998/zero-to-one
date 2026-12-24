@@ -38,6 +38,36 @@ python -m rag release --promote <release-id>
 
 Version 2 rejects skipped, stale, incomplete or mismatched evaluation evidence. An explicit expires_utc is honored when present. A complete report and the associated evaluation digest must be restored together. A model or dependency change requires a new evaluation. Use the previous approved ID for rollback under its matching configuration and checkout.
 
+## Evaluation spending and recovery
+
+The evaluation CLI shares one allowance across B1, B0 and query embeddings. Set
+`--max-cost` to the approved USD amount for this invocation. Building indexes,
+retrieval checks and subsequent invocations have separate costs. Verify the rate
+assumptions in eval/meter.py before enabling a paid run. The meter assumes the
+pinned models, standard pricing and five-minute cache writes. It estimates input
+from serialized bytes plus headroom and reserves maximum output. This can stop a
+run early. It is an application estimate, not a provider billing guarantee.
+
+Each attempt is reserved before dispatch. The SDK has no automatic retries in
+this path. One explicit rate-limit retry gets its own reservation. Ambiguous
+failures stop new requests and retain the outstanding amount. Parallel workers
+wait when a previous request could release enough capacity. The report's top-level
+spent_usd includes confirmed usage even for interrupted answers. Per-answer
+statistics alone cannot reconcile a bill.
+
+Use these offline commands to inspect a ledger or verify the retained preliminary trial.
+
+```powershell
+python -m rag.eval.meter build/eval/<release-id>/usage-<id>.jsonl
+python -I tools/audit_trial.py build/p03 build/p02/p03/freeze.json
+```
+
+The ledger records amounts and request numbers without prompts, credentials or
+answers. Preserve it if a process exits before reporting. Treat pending IDs as
+potentially billed. Reconcile them with provider usage before authorizing a retry.
+Each invocation starts a new ledger. Deduct earlier costs and outstanding holds
+from any shared authorization first. Never combine partial runs for promotion.
+
 ## Storage and recovery
 
 Keep releases, trusted, eval and the audit directory in protected backups. Preserve the Git revision, SQL recovery package and research build as well. Store the trusted directory separately from writable candidate files and restrict its write permissions to release operators. Its manifest and evaluation digests detect changes within the release tree. They cannot protect against an actor who can replace both the release and the external trust records. Avoid distributing raw SQL payloads or provider credentials.

@@ -83,6 +83,7 @@ def evaluation():
 @pytest.mark.parametrize("field,change", [
     ("release_identity", {}), ("full_golden_set", False), ("items_run", 1),
     ("B0", None), ("authorization", []), ("stopped", True),
+    ("accounting", {"unresolved_usd": 0.01}),
     ("expires_utc", "2000-01-01T00:00:00+00:00"), ("decision", {"passed": True}),
 ])
 def test_incomplete_or_stale_evaluation(field, change):

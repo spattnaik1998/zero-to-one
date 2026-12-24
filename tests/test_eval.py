@@ -194,6 +194,27 @@ def session(toolset, client):
     return Session(toolset, client, "claude-opus-5-5", today=date(2026, 11, 21))
 
 
+@pytest.mark.parametrize("allowance,answered", [(1, 1), (0.001, 0)])
+def test_metered_trial_report(toolset, tmp_path, monkeypatch, allowance, answered):
+    from rag.eval.meter import EMBED, Meter, reconcile
+
+    client = good_client()
+    client.with_options = lambda **kwargs: client
+    fake = NS(model=EMBED, client=NS(with_options=lambda **kw: NS(embeddings=NS())))
+    monkeypatch.setattr(toolset, "embedder", fake)
+    base = session(toolset, client)
+    meter = Meter(allowance, tmp_path / "usage.jsonl")
+    meter.attach(base)
+    baseline = Baseline(toolset, base.client, base.model)
+    report = evaluate(base, baseline=baseline, items=ITEMS[:1], out_dir=tmp_path,
+                      max_cost=allowance, meter=meter)
+    assert report["B0"]["answered"] == report["B1"]["answered"] == answered
+    assert len(client.requests) == 2 * answered
+    assert report["spent_usd"] == reconcile(meter.path)["spent_usd"] == 0.018 * answered
+    assert bool(report["stopped"]) == (answered == 0)
+    assert not report["decision"]["passed"] and not (tmp_path / "report.json").exists()
+
+
 def good_client():
     return ByQuestion({"Verdict on H1": resp(t("H1's verdict is Partly holds.", ["claim:H1"])),
                        "Verdict on H9": resp(t("H9 has not been tested, so it has no verdict.", ["claim:H9"])),
