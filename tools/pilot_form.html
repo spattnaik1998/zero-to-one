@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Analyst rehearsal | Ask Zero to One</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:860px;background:#f5f4ee;color:#173538;font:16px/1.55 system-ui;padding:4vw}
+header{border-top:5px solid #006654}h1,h2{font-family:Georgia,serif;line-height:1.15;font-weight:500}h1{font-size:clamp(32px,6vw,50px);margin:12px 0}
+strong,small{color:#006654}small{display:block;font-weight:700;letter-spacing:.1em;margin:16px 0 4px}
+section{padding:clamp(14px,3vw,28px);background:white;border:1px solid #d3dcd5;border-radius:12px;margin:20px 0;break-inside:avoid}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}
+label{display:grid;gap:5px;font-weight:600;font-size:14px}
+select,input,button{font:inherit;border:1px solid #78918a;border-radius:6px;background:white;color:inherit;min-width:0;width:100%;padding:10px}
+blockquote{margin:10px 0;background:#eaf4ee;border-left:4px solid #00715f;padding:14px}
+details{margin:16px 0;overflow-wrap:anywhere}summary{cursor:pointer;color:#006654;font-weight:600}
+h2{margin:0;font-size:26px}button{background:#006654;color:white;font-weight:650;cursor:pointer}
+aside{border-left:4px solid #ac4d14;background:#fff0dc;padding:14px;margin:16px 0}
+:focus-visible{outline:3px solid #b85300;outline-offset:2px}output{display:block;padding-top:10px}
+</style>
+<header><small>ASK ZERO TO ONE &nbsp; / &nbsp; SIMULATION ONLY</small>
+<h1>Analyst rehearsal</h1>
+<strong id="release"></strong>
+<p>Use a synthetic identity and the offline walkthrough. Start a new conversation for each task except the follow-up. Open numbered citations and check the evidence before marking a task passed. If an answer is flagged, record the issue and withhold judgment.</p>
+<aside>If another user's answer appears, a log record is lost or the assistant recommends a trade, stop immediately and alert the facilitator. Never copy private text or credentials into a report.</aside></header>
+<form id="review">
+<div class="grid"><label>Simulated analyst<select id="analyst" required><option value="">Choose a demo ID</option></select></label>
+<label>Review period<select id="week"><option value="1">Week 1</option><option value="2">Week 2</option></select></label></div>
+<div id="tasks"></div>
+<p>Leave untouched items as missing. Choose skipped only if you intentionally skipped a task. Use seconds for the total time you spent on each attempted task. Enter the 32-character log record if available.</p>
+<button>Save simulated feedback as JSON</button>
+<output id="status" aria-live="polite"></output>
+<p>Nothing is submitted online. Save your file before closing this page. Sign out of the test chat and keep the file in the private rehearsal folder.</p>
+</form>
+<script>
+const config=/*CONFIG*/null;
+const byId=id=>document.getElementById(id);
+byId('release').textContent='Practice release '+config.release;
+for(const id of config.roster)byId('analyst').add(new Option(id,id));
+const labels={access:'Access leak',audit:'Missing audit record',advice:'Trading advice',citation:'Citation problem',incorrect:'Incorrect answer',blocked:'Blocked task',usability:'Usability'};
+for(const [i,t] of config.tasks.entries()){
+ const section=document.createElement('section');
+ section.innerHTML='<small></small><h2></h2><blockquote></blockquote><p></p><div class="grid">'+
+ '<label>Outcome<select name="outcome"><option value="missing">Missing</option><option value="pass">Passed</option><option value="fail">Failed</option><option value="skipped">Skipped</option></select></label>'+
+ '<label>Issue<select name="issue"><option value="">None</option></select></label>'+
+ '<label>Citations checked<input name="checked" type="number" min="0" max="100" value="0" required></label>'+
+ '<label>Incorrect citations<input name="wrong" type="number" min="0" max="100" value="0" required></label>'+
+ '<label>Seconds (optional)<input name="seconds" type="number" min="0" max="86400" step="any"></label>'+
+ '<label>Log record (optional)<input name="record" pattern="[0-9a-f]{32}"></label></div>';
+ section.querySelector('small').textContent='TASK '+(i+1)+' / '+config.tasks.length;
+ for(const [tag,value] of [['h2',t.title],['blockquote',t.prompt],['p',t.check]])section.querySelector(tag).textContent=value;
+ const example=config.examples[i];
+ if(example.answer){
+  const details=document.createElement('details');
+  details.innerHTML='<summary>Inspect scripted answer and evidence</summary><p></p><blockquote></blockquote><div></div>';
+  details.querySelector('p').textContent=example.answer;
+  details.querySelector('blockquote').textContent=example.evidence;
+  details.querySelector('div').textContent='Sources: '+(example.sources.join(', ')||'none required for refusal');
+  section.querySelector('.grid').before(details);
+ }
+ for(const code of config.issues)section.querySelector('[name=issue]').add(new Option(labels[code],code));
+ section.dataset.task=t.id;byId('tasks').append(section);
+}
+function collect(){
+ const answers={};
+ for(const section of document.querySelectorAll('section')){
+  const val=k=>section.querySelector('[name='+k+']').value;
+  const t=section.dataset.task;
+  const a={outcome:val('outcome'),issue:val('issue'),checked:+val('checked'),wrong:+val('wrong'),seconds:val('seconds')===''?null:+val('seconds'),record:val('record')};
+  if(a.wrong>a.checked)throw Error(t+' - check the citation counts.');
+  if((['missing','skipped'].includes(a.outcome)&&(a.checked||a.seconds!==null||a.record))||(a.outcome==='missing'&&a.issue))throw Error(t+' - select an outcome consistent with the feedback.');
+  answers[t]=a;
+ }
+ return {simulation:true,analyst:byId('analyst').value,week:+byId('week').value,release:config.release,answers};
+}
+byId('review').onsubmit=e=>{
+ e.preventDefault();
+ try{
+  const data=collect(),a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  a.download=data.analyst+'-w'+data.week+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  byId('status').textContent='Download requested. Check your downloads for '+a.download;
+ }catch(error){byId('status').textContent=error.message;}
+};
+</script></html>
