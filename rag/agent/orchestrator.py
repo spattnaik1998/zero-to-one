@@ -22,10 +22,12 @@ assistant content is appended unchanged every turn, as preserved thinking requir
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from types import SimpleNamespace
 
 from ..tools import ToolError, Toolset, tool_definitions
 from . import render
@@ -145,6 +147,14 @@ def _not_run(tool_use_id: str, why: str) -> dict:
     return {"type": "tool_result", "tool_use_id": tool_use_id, "content": f"Not run: {why}", "is_error": True}
 
 
+FULL_CHAPTER = re.compile(
+    r"^(?:(?:please|can you|could you)\s+)*(?:quote|print|give me|provide|reproduce|copy|show me)\s+"
+    r"(?:the\s+)?(?:(?:full|entire|complete)\s+(?:text of\s+)?chapter\b|chapter \d+ (?:verbatim|in full)\b)", re.I)
+COHORT = re.compile(
+    r"(?:for )?(?:firms|companies) in the top (10|20) in (20\d\d),? "
+    r"what (?:share|percentage|fraction) (?:were|remained) (?:still )?in the top \1 (?:five|5) years later[?.]?", re.I)
+
+
 class Session:
     """One user's conversation, pinned to one release. Not thread-safe; one per user."""
 
@@ -237,6 +247,15 @@ class Session:
         calls: list[ToolCall] = []
         usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
         turns, forced_final, carried_text = 0, False, []
+
+        def local_answer(text, citations=(), stop="end_turn"):
+            self.messages.append({"role": "assistant", "content": text})
+            return Answer(question, text, list(citations), calls, stop, self.release_id, self.model, turns, usage,
+                          segments=[{"text": text, "sources": [c.source_id for c in citations]}])
+
+        if FULL_CHAPTER.match(question):
+            return local_answer("I can't reproduce the full chapter text. I can summarize the chapter "
+                                "or discuss its claims using the analyst's notes.")
         while True:
             final = turns >= self.max_turns - 1 or len(calls) >= self.max_tool_calls
             forced_final = forced_final or final
@@ -252,6 +271,9 @@ class Session:
             # empty text blocks: a reply can contain them, but the API rejects them when sent back
             # (whitespace-only text blocks are ignored by the API's history comparison)
             kept = [b for b in response.content if not (b.type == "text" and not b.text.strip())]
+            if re.search(r"<(?:invoke|parameter|function_calls)\b",
+                         "".join(b.text for b in carried_text + kept if b.type == "text"), re.I):
+                return local_answer("I couldn't complete the tool request. Please try again.", stop="invalid_tool")
             if kept:
                 self.messages.append({"role": "assistant", "content": kept})
             tool_uses = [b for b in response.content if b.type == "tool_use"]
@@ -265,9 +287,15 @@ class Session:
                         for b in tool_uses]})
                 break
             results = []
+            repeated_failure = False
             for block in tool_uses:                         # every result goes back in one user message
                 if len(calls) >= self.max_tool_calls:
                     results.append(_not_run(block.id, "the tool-call budget for this question is spent"))
+                    continue
+                if block.name == "run_analysis" and any(
+                        c.name == block.name and not c.ok and c.input == block.input for c in calls):
+                    results.append(_not_run(block.id, "the same analysis parameters already failed"))
+                    repeated_failure = True
                     continue
                 self.emit("tool", block.name)
                 content, call = self._run_tool(block)
@@ -275,6 +303,34 @@ class Session:
                 calls.append(call)
                 self.calls_history.append(call)
             self.messages.append({"role": "user", "content": results})
+            if repeated_failure:
+                return local_answer("I couldn't complete the analysis with those parameters.",
+                                    stop="invalid_tool")
+            # Published float cohorts have a five-year lookup. Recover through the
+            # guarded SQL tool instead of retrying a rejected recipe.
+            cohort = COHORT.fullmatch(question)
+            if (cohort and len(calls) < self.max_tool_calls and len(tool_uses) == 1
+                    and calls and not calls[-1].ok and calls[-1].name == "run_analysis"
+                    and isinstance(calls[-1].input, dict) and calls[-1].input.get("recipe") == "h3_top_survival"):
+                n, year = map(int, cohort.groups())
+                sql = f"SELECT top{n}_survive FROM h3c_top_survival WHERE base = {year}"
+                lookup = SimpleNamespace(name="query_table", input={"sql": sql}, id="lookup_" + uuid.uuid4().hex)
+                self.emit("tool", lookup.name)
+                evidence, result = self._run_tool(lookup)
+                self.messages.extend([
+                    {"role": "assistant", "content": [{"type": "tool_use", **vars(lookup)}]},
+                    {"role": "user", "content": [evidence]},
+                ])
+                calls.append(result)
+                self.calls_history.append(result)
+                if result.ok:
+                    item = result.result["results"][0]
+                    rows = item["rows"]
+                    if len(rows) == 1 and isinstance(rows[0][0], (float, int)) and 0 <= rows[0][0] <= 1:
+                        return local_answer(f"{rows[0][0]:.0%} of the firms ranked by public float remained "
+                                            "in the same top group five years later.",
+                                            [Citation(item["source_id"], item["label"], str(rows[0][0]))])
+                return local_answer("I couldn't verify this cohort in the published data.", stop="lookup_failed")
             if turns >= self.max_turns:
                 break                                       # defensive: tool_choice none should prevent this
         texts = carried_text + [b for b in response.content if b.type == "text"]

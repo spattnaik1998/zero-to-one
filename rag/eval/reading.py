@@ -86,7 +86,8 @@ def verdicts_in(text: str, verdicts: list[str]) -> list[tuple[str, int, int]]:
         else:
             tail = r"(?![\w-]| up\b|[\s,—–-]+with a\b)"
             patterns = [(re.compile(rf"(?<![\w-]){v}{tail}"), 0),
-                        (re.compile(rf"\bverdict(?: is| of|:)?\s+[\"'“]?({v}){tail}", re.I), 1)]
+                        (re.compile(rf"\bverdict(?: is| of|:)?\s+[\"'“]?({v}){tail}", re.I), 1),
+                        (re.compile(rf"\bverdict (?:on|for) H\d{{1,2}} is (?:that it )?[\"'“]?({v}){tail}", re.I), 1)]
         for pattern, group in patterns:
             for m in pattern.finditer(text):
                 s, e = m.span(group)
@@ -198,6 +199,13 @@ def given_verdicts(text: str, verdicts: list[str]) -> list[Given]:
         elif not item:
             listed = None
         for sentence in SENTENCE.split(line):
+            # An explicitly different group breaks the prior subject even without a new H number.
+            if re.match(r"^\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten) "
+                        r"(?:more(?= (?:come|are|have|were|claims|hypotheses)\b)|others|other (?:claims|hypotheses))\b",
+                        sentence, re.I):
+                carried = frozenset()
+                if not refs(sentence):
+                    continue  # no identifiable claim, not even the single question's implicit subject
             found = _sentence_verdicts(sentence, verdicts, carried)
             out += found
             named = _subjects(refs(sentence))

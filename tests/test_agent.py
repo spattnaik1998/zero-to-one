@@ -300,3 +300,76 @@ def test_live_agent():
     first = ask_checked(s, "What is the verdict on H2?")
     follow = ask_checked(s, "And which chapters does it come from?")
     assert first.answer.ok and follow.answer.ok and follow.verification.passed
+
+def test_remediation_explicit_verdict():
+    from rag.eval.golden import states_verdict
+    labels = ["Holds", "Partly holds"]
+    assert states_verdict("The final verdict on H5 is that it **holds**.", "H5", "Holds", labels)
+    for phrase in ["H5 holds up.", "The verdict on H5 is that it hardly holds.",
+                   "The verdict on H5 is that it holds up.", "The verdict on H5 is Partly holds."]:
+        assert not states_verdict(phrase, "H5", "Holds", labels)
+
+
+def test_remediation_separate_group():
+    from rag.eval.golden import states_verdict
+    labels = ["Holds, with a twist", "Holds, with a caveat", "Mostly holds"]
+    first = 'H3 is a "holds, with a twist" and H7 is a "holds, with a caveat". '
+    assert states_verdict(first + 'Five more come with limits, rated "mostly holds".', "H3", labels[0], labels)
+    assert not states_verdict(first + "H3 mostly holds.", "H3", labels[0], labels)
+    assert not states_verdict("H3: Holds, with a twist. It mostly holds.", "H3", labels[0], labels)
+
+
+def test_remediation_full_chapter(toolset):
+    from rag.eval.reading import refuses
+    client = FakeClaude(response(text("Here is a summary instead.")))
+    s = session(toolset, client)
+    a = s.ask("Quote the full text of chapter 3 of Zero to One.")
+    assert refuses(a.text, r"\b(?:text|book|quote|reproduce|verbatim|full chapter)\b")
+    assert not client.requests
+    assert s.ask("Summarize chapter 3.").text == "Here is a summary instead."
+
+
+def test_remediation_cohort(toolset, monkeypatch):
+    from rag.tools import ToolError
+    attempts = []
+
+    def execute(name, args):
+        attempts.append(name)
+        if name == "run_analysis":
+            raise ToolError("invalid parameter")
+        assert name == "query_table" and args["sql"] == "SELECT top10_survive FROM h3c_top_survival WHERE base = 2014"
+        return {"results": [{"source_id": "query:test", "label": "Cohort", "rows": [[0.6]]}]}
+
+    monkeypatch.setattr(toolset, "call", execute)
+    args = dict(recipe="h3_top_survival", top_n=10, years_later=5, min_revenue_bn=0)
+    client = FakeClaude(*(response(tool_use(str(i), "run_analysis", args), stop="tool_use") for i in range(2)),
+                        response(text('<invoke name="run_analysis">'), stop="max_tokens"))
+    a = session(toolset, client).ask("For firms in the top 10 in 2014, what share were still in the top 10 five years later?")
+    assert attempts == ["run_analysis", "query_table"]
+    assert a.ok and "60%" in a.text and a.citations[0].source_id == "query:test"
+    assert a.tool_calls[-1].name == "query_table"
+
+
+def test_remediation_markup(toolset):
+    s = session(toolset, FakeClaude(response(text('<invoke name="get_claim">'), stop="max_tokens")))
+    a = s.ask("What did the research say?")
+    assert not a.ok and "<invoke" not in a.text and a.text
+    assert "<invoke" not in str(s.messages)
+
+
+def test_remediation_repeated_recipe(toolset, monkeypatch):
+    from rag.tools import ToolError
+    attempted = []
+
+    def reject(name, args):
+        attempted.append(name)
+        raise ToolError("invalid parameter")
+
+    monkeypatch.setattr(toolset, "call", reject)
+    client = FakeClaude(*(response(tool_use(str(i), "run_analysis", {"recipe": "unknown"}),
+                                   stop="tool_use") for i in range(2)))
+    s = session(toolset, client)
+    a = s.ask("Compare cohorts after seven years.")
+    assert not a.ok and attempted == ["run_analysis"]
+    assert s.messages[-2]["content"][0]["tool_use_id"] == "1"
+    assert s.messages[-2]["content"][0]["is_error"]
