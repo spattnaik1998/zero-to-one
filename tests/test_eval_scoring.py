@@ -269,3 +269,36 @@ def test_a_reanalysis_answer_that_ran_the_recipe_and_says_so_passes():
 def test_a_reanalysis_answer_fails_without_the_run_the_label_or_the_number(text, calls):
     failed = NS(name="run_analysis", ok=False, input={"recipe": "h2_share_margin"}, result=None)
     assert not g.score(_reanalysis(), ans(text, [], calls + [failed]), V, {})["passed"]
+
+
+@pytest.mark.parametrize("sentence,expected", [
+    ("The final verdict for H5 is that it holds.", True),
+    ("The verdict on H5 is that it holds up.", False),
+    ("The verdict on H5 is that it holds, with a caveat.", False),
+    ("The verdict for H5 is that it does not hold.", False),
+    ("The verdict on H4 is that it holds.", False),
+    ("The verdict on H5 is that it holds. H5 partly holds.", False),
+])
+def test_lowercase_verdict_needs_correct_subject_and_no_contradiction(sentence, expected):
+    assert g.states_verdict(sentence, "H5", "Holds", V) is expected
+
+
+@pytest.mark.parametrize("continuation,expected", [
+    ("Five more are rated Mostly holds.", True),
+    ("Two other hypotheses are rated Partly holds.", True),
+    ("Five more years later it Mostly holds.", False),
+    ("Five more are discussed, but H3 Mostly holds.", False),
+    ("It Mostly holds.", False),
+])
+def test_new_group_does_not_erase_a_named_contradiction(continuation, expected):
+    answer = "H3 Holds, with a twist. " + continuation
+    assert g.states_verdict(answer, "H3", "Holds, with a twist", V) is expected
+
+
+def test_parenthetical_verdict_separates_claims_but_descriptor_does_not():
+    text = 'H3 ("Holds, with a twist") and H7 ("Holds, with a caveat").'
+    assert g.states_verdict(text, "H3", V[2], V, ("H3", "H7"))
+    assert g.states_verdict(text, "H7", V[1], V, ("H3", "H7"))
+    assert not g.states_verdict(text + " H3 Mostly holds.", "H3", V[2], V)
+    for key in ("H4", "H6"):
+        assert g.states_verdict("H4 (companies) and H6 Mostly holds.", key, "Mostly holds", V)

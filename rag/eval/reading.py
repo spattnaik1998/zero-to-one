@@ -96,10 +96,13 @@ def verdicts_in(text: str, verdicts: list[str]) -> list[tuple[str, int, int]]:
     return sorted(found, key=lambda x: x[1])
 
 
-def _groups(found: list[Ref], text: str) -> list[list[Ref]]:
+def _groups(found: list[Ref], text: str, spans=()) -> list[list[Ref]]:
     groups: list[list[Ref]] = []
     for r in found:
-        if groups and (r.start < groups[-1][-1].end
+        # Parenthetical descriptions can join subjects, but a verdict inside
+        # the parentheses already completed the preceding claim.
+        boundary = groups and any(groups[-1][-1].end <= start < r.start for _, start, _ in spans)
+        if groups and not boundary and (r.start < groups[-1][-1].end
                        or GROUP_GAP.fullmatch(text[groups[-1][-1].end:r.start])):
             groups[-1].append(r)
         else:
@@ -142,7 +145,7 @@ def _sentence_verdicts(text: str, verdicts: list[str], carried: frozenset) -> li
             groups = _groups(after, text)
             subjects = groups[0] if groups else []
         else:
-            groups = _groups([r for r in named if r.start < s], text)
+            groups = _groups([r for r in named if r.start < s], text, spans)
             subjects = groups[-1] if groups else []
         out.append(Given(v, frozenset(r.key for r in subjects) or (carried if not named else frozenset())))
     return out
