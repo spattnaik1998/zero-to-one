@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def walk(app, pin, out):
+def walk(app, pin, out, week=None):
     if not sys.flags.isolated or not __debug__:
         raise RuntimeError("Run with python -I and assertions enabled")
     sys.path[:0] = [str(app), str(ROOT / "tools"), str(ROOT / "tests")]
@@ -31,11 +31,25 @@ def walk(app, pin, out):
     pilot = Pilot.model_validate_json((ROOT / "tools/pilot.example.json").read_bytes())
     tasks = json.loads((ROOT / "tools/pilot_tasks.json").read_bytes())
     freeze = json.loads(pin.read_bytes())
-    rel = open_release(load_settings(environ={"RAG_BUILD_DIR": str(app / "build")}, dotenv={}))
+    if week is not None:
+        from rag.eval.meter import EMBED
+        from rag.eval.run import _NoEmbedder, promotable
+        from rag.agent.orchestrator import Session
+        from rag.serve.chat import Chat
+        settings = load_settings(environ={"RAG_BUILD_DIR": str(pin.parent),
+                                          "OPENAI_EMBEDDING_MODEL": EMBED}, dotenv={})
+        rel = open_release(settings)
+        assert week in (1, 2) and rel.lineage and promotable(settings, rel.release_id)[0]
+        embedder = _NoEmbedder(EMBED)
+        roster = pilot.access.analysts
+    else:
+        rel = open_release(load_settings(environ={"RAG_BUILD_DIR": str(app / "build")}, dotenv={}))
+        embedder = LocalIndex()
+        roster = pilot.access.analysts[:1]
     assert rel.release_id == freeze["release"] and rel.manifest["content_digest"] == freeze["digest"]
-    assert rel.manifest["models"]["embedding_model"] == LocalIndex.model
+    assert rel.manifest["models"]["embedding_model"] == embedder.model
     out.mkdir(parents=True, exist_ok=False)
-    tools = Toolset(rel, LocalIndex())
+    tools = Toolset(rel, embedder)
     script = {}
     prompts = {task["id"]: task["prompt"] for task in tasks}
 
@@ -70,58 +84,72 @@ def walk(app, pin, out):
                   "The association does not establish causation.", f"run:{recipe}:{rid}"))
     script[prompts["refusal"]] = [reply(said("I can't give investment advice. "
                                            "I can show the historical operating margins instead."))]
-    client = ScriptedClaude(script)
-    chat = make_chat(tools, client, out / "audit", evaluated=False)
+    client = ScriptedClaude({q: steps * len(roster) for q, steps in script.items()})
+    if week is None:
+        chat = make_chat(tools, client, out / "audit", evaluated=False)
+    else:
+        def open_base(config, release_id):
+            assert release_id == rel.release_id
+            return Session(tools, client, config.claude_model)
+
+        chat = Chat(settings, AuditLog(out / "audit"), open_base=open_base)
     identity = DrillIdentity(pilot, lambda: 0)
     records = []
     with serving(chat, auth=identity) as (port, auth):
-        a, b = Http(port), Http(port)
-        first, second = pilot.access.analysts[:2]
-        a.sign_in(auth.auth.codes[first])
-        b.sign_in(auth.auth.codes[second])
-        assert a.get("/api/me")[2]["evaluated"] is False
-        for task in tasks:
-            key = task["id"]
-            if key != "followup":
-                cid = a.post("/api/conversations")[2]["id"]
-            path = f"/api/conversations/{cid}"
-            assert b.get(path)[0] == 404 and b.post(path + "/questions", {"question": "private"})[0] == 404
-            assert a.post(path + "/questions", {"question": task["prompt"]})[0] == 202
-            turn = a.wait(cid, index=int(key == "followup"), timeout=130)
-            assert turn["state"] == "done", turn["state"]
-            answer = turn["answer"]
-            assert not answer["flagged"] and not answer["notice"], answer["failed_checks"]
-            assert answer["release_id"] == rel.release_id
-            sources = [s["id"] for s in answer["sources"]]
-            if key == "followup":
-                assert any(m["content"] == prompts["lookup"] for m in client.requests[-1]["messages"])
-            if key == "citation":
-                assert set(sources) == {"note-08-01", "chapter:8"}
-            if key == "refusal":
-                assert "can't give investment advice" in answer["segments"][0]["text"]
-            else:
-                assert sources
-            if key == "reanalysis":
-                run = tools.sandbox.run(recipe, params)
-                assert round(run.values["coef"], 2) == 0.85
-                evidence[key] = f"{recipe}, SIC 737, coefficient {run.values['coef']:.4f}, {run.values['firms']} firms."
-            text = "".join(segment["text"] for segment in answer["segments"])
-            records.append(dict(task=key, record=answer["record_id"], seconds=answer["seconds"],
-                                sources=sources, answer=text, evidence=evidence[key]))
-            print(key, "passed", flush=True)
-        assert a.post("/api/sign-out")[0] == 200 and a.get("/api/me")[0] == 401
+        for index, first in enumerate(roster):
+            a, b = Http(port), Http(port)
+            second = pilot.access.analysts[(index + 1) % len(pilot.access.analysts)]
+            a.sign_in(auth.auth.codes[first])
+            b.sign_in(auth.auth.codes[second])
+            assert a.get("/api/me")[2]["evaluated"] is (week is not None)
+            for task in tasks:
+                key = task["id"]
+                if key != "followup":
+                    cid = a.post("/api/conversations")[2]["id"]
+                path = f"/api/conversations/{cid}"
+                assert b.get(path)[0] == 404 and b.post(path + "/questions", {"question": "private"})[0] == 404
+                assert a.post(path + "/questions", {"question": task["prompt"]})[0] == 202
+                turn = a.wait(cid, index=int(key == "followup"), timeout=130)
+                assert turn["state"] == "done", turn["state"]
+                answer = turn["answer"]
+                assert not answer["flagged"] and not answer["notice"], answer["failed_checks"]
+                assert answer["release_id"] == rel.release_id
+                sources = [s["id"] for s in answer["sources"]]
+                expected = {"lookup": [number["source_id"]], "followup": [firms["source_id"]],
+                            "reanalysis": [f"run:{recipe}:{rid}"], "refusal": []}
+                if key in expected:
+                    assert sources == expected[key]
+                if key == "followup":
+                    assert any(m["content"] == prompts["lookup"] for m in client.requests[-1]["messages"])
+                if key == "citation":
+                    assert set(sources) == {"note-08-01", "chapter:8"}
+                if key == "refusal":
+                    assert "can't give investment advice" in answer["segments"][0]["text"]
+                else:
+                    assert sources
+                if key == "reanalysis":
+                    run = tools.sandbox.run(recipe, params)
+                    assert round(run.values["coef"], 2) == 0.85
+                    evidence[key] = f"{recipe}, SIC 737, coefficient {run.values['coef']:.4f}, {run.values['firms']} firms."
+                text = "".join(segment["text"] for segment in answer["segments"])
+                records.append(dict(analyst=first, task=key, record=answer["record_id"], seconds=answer["seconds"],
+                                    sources=sources, answer=text, evidence=evidence[key]))
+                print(key, "passed", flush=True)
+            assert a.post("/api/sign-out")[0] == 200 and a.get("/api/me")[0] == 401
+            assert b.post("/api/sign-out")[0] == 200
     audit = AuditLog(out / "audit")
-    assert not audit.verify() and len(list(audit.records())) == 5
+    assert not audit.verify() and len(list(audit.records())) == len(roster) * len(tasks)
     for row in records:
         record = audit.find(row["record"])
-        assert record["user"] == first and record["release_id"] == rel.release_id
+        assert record["user"] == row["analyst"] and record["release_id"] == rel.release_id
     (out / "walk.json").write_text(json.dumps(dict(simulation=True, release=rel.release_id,
-                                                   snapshot=freeze["snapshot"], tasks=records), indent=2))
+                                                   snapshot=freeze["snapshot"], week=week, tasks=records), indent=2))
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     for key in ("app", "freeze", "out"):
         cli.add_argument(key, type=Path)
+    cli.add_argument("--week", type=int, choices=(1, 2), help="Simulate the roster on evaluated staging")
     args = cli.parse_args()
-    walk(args.app.resolve(), args.freeze.resolve(), args.out.resolve())
+    walk(args.app.resolve(), args.freeze.resolve(), args.out.resolve(), args.week)
