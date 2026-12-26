@@ -68,6 +68,7 @@
   function setBusy(value) {
     busy = value;
     $("ask").disabled = value;
+    $("recent").disabled = value;
     $("new-conversation").disabled = value;      // leaving mid-answer would lose an answer already paid for
   }
 
@@ -77,6 +78,9 @@
     store(null);
     setBusy(false);
     $("record").replaceChildren();
+    $("history-dialog").close();
+    $("threads").replaceChildren();
+    $("announcer").textContent = "";
     $("form-error").textContent = "";
   }
 
@@ -121,7 +125,7 @@
         cite.title = source.title;
         const voice = (VOICES[source.voice] || VOICES.unknown)[1];
         cite.setAttribute("aria-label", "Source " + node.n + ", " + voice + ": " + source.title);
-        cite.addEventListener("click", () => context.open(node.n));
+        cite.addEventListener("click", () => context.open(node.n, cite));
         parent.append(cite);
       }
     }
@@ -208,10 +212,14 @@
       mark.title = name;
       summary.append(el("span", "number", String(source.n)), mark, el("span", "title", source.title));
       details.append(summary);
+      details.append(el("p", "source-kind", name));
       for (const excerpt of source.excerpts) details.append(el("blockquote", "", excerpt));
+      const back = el("button", "return-link", "Back to citation");
+      back.hidden = true;
+      details.append(back);
       item.append(details);
       list.append(item);
-      entries.set(source.n, { item, details, summary });
+      entries.set(source.n, { item, details, summary, back });
     }
     return list;
   }
@@ -230,19 +238,37 @@
       body.append(progress);
     } else if (turn.state === "error") {
       const box = el("div", "warning");
+      box.setAttribute("role", "alert");
       box.append(el("p", "", turn.error));
+      const edit = el("button", "edit-question", "Edit question");
+      edit.onclick = () => {
+        const field = $("question");
+        if (field.value.trim() && field.value !== turn.question) {
+          $("form-error").textContent = "Clear your current draft before editing this question.";
+        } else {
+          field.value = turn.question;
+          $("form-error").textContent = "";
+        }
+        field.focus();
+      };
+      box.append(edit);
       body.append(box);
     } else {
       const answer = turn.answer;
       const entries = new Map();
       const context = {
         sources: new Map(answer.sources.map((s) => [s.n, s])),
-        open(n) {
+        open(n, cite) {
           for (const entry of entries.values()) entry.item.classList.remove("selected");
           const entry = entries.get(n);
           entry.item.classList.add("selected");
           entry.details.open = true;
-          entry.item.scrollIntoView({ block: "nearest" });
+          entry.back.hidden = false;
+          entry.back.onclick = () => {
+            cite.focus();
+            cite.scrollIntoView({ block: "center" });
+          };
+          entry.summary.scrollIntoView({ block: "center" });
           entry.summary.focus({ preventScroll: true });
         },
       };
@@ -253,6 +279,13 @@
       } else if (answer.flagged) {
         body.append(warningBox(answer));
       }
+      for (const note of answer.evidence_notes || []) {
+        body.append(el("p", "warning", note));
+      }
+      if (answer.sources.some(s => s.voice === "new_analysis") ||
+          answer.figures.some(f => f.path.startsWith("runs/"))) {
+        body.append(el("p", "analysis-label", "New analysis · Computed for this conversation"));
+      }
       body.append(answerBody(answer.segments, context));
       for (const figure of answer.figures) {
         const box = el("figure");
@@ -262,12 +295,17 @@
         box.append(image, el("figcaption", "", figure.caption));
         body.append(box);
       }
-      if (answer.sources.length) margin.append(sourceList(answer.sources, entries));
+      if (answer.sources.length) {
+        margin.append(el("h3", "source-heading", "Sources (" + answer.sources.length + ")"),
+                      sourceList(answer.sources, entries));
+      }
       else margin.append(el("p", "logged", "No sources cited."));
-      const status = answer.flagged || answer.notice
+      const status = answer.notice ? "Answer unavailable" : answer.flagged
         ? "Failed the check"
         : answer.revised ? "Passed the check after one correction" : "Passed the check";
       margin.append(el("p", "logged", status + " in " + answer.seconds + " seconds. Log record " + answer.record_id));
+      const snapshot = answer.snapshot_id ? "SQL snapshot " + answer.snapshot_id : "Snapshot unavailable";
+      margin.append(el("p", "logged", snapshot + " · Source freshness unverified. Check the dates in the evidence."));
     }
     article.replaceChildren(body, margin);
   }
@@ -354,6 +392,64 @@
     }
   }
 
+  async function openHistory() {
+    if (busy) return;
+    const dialog = $("history-dialog");
+    const list = $("threads");
+    const status = $("history-message");
+    const started = ++epoch;
+    const active = () => dialog.open && epoch === started;
+    list.replaceChildren();
+    status.textContent = "Loading conversations…";
+    dialog.showModal();
+    function failed(error) {
+      if (!active()) return;
+      if (error.status === 401) return showSignIn(error.message);
+      status.textContent = error.message;
+      list.inert = false;
+    }
+    try {
+      const { items } = await api("/api/conversations");
+      if (!active()) return;
+      status.textContent = items.length ? "" : "No recent conversations.";
+      list.inert = false;
+      for (const item of items) {
+        const button = el("button", "thread");
+        button.append(el("span", "", item.title), el("small", "",
+          item.count + (item.count === 1 ? " question" : " questions") +
+          (item.working ? " · In progress" : "")));
+        if (item.id === conversation?.id) button.setAttribute("aria-current", "true");
+        button.onclick = async () => {
+          if ($("question").value.trim() && item.id !== conversation?.id) {
+            status.textContent = "Save or clear your draft before switching conversations.";
+            return;
+          }
+          list.inert = true;
+          status.textContent = "Opening conversation…";
+          try {
+            const next = await api("/api/conversations/" + item.id);
+            if (!active()) return;
+            forget();
+            conversation = next;
+            store(next.id);
+            showChat();
+            const articles = next.turns.map(addTurn);
+            const last = next.turns.at(-1);
+            if (last?.state === "working") follow(last, articles.at(-1));
+            const heading = articles.at(-1)?.querySelector(".question");
+            if (heading) {
+              heading.tabIndex = -1;
+              heading.focus();
+            }
+          } catch (error) { failed(error); }
+        };
+        const li = el("li");
+        li.append(button);
+        list.append(li);
+      }
+    } catch (error) { failed(error); }
+  }
+
   async function newConversation() {
     forget();
     try {
@@ -406,6 +502,8 @@
   }
 
   $("composer").addEventListener("submit", ask);
+  $("recent").addEventListener("click", openHistory);
+  $("history-dialog").addEventListener("close", () => $("threads").replaceChildren());
   $("new-conversation").addEventListener("click", newConversation);
   $("sign-out").addEventListener("click", signOut);
   $("question").addEventListener("keydown", (event) => {

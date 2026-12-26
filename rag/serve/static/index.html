@@ -18,11 +18,21 @@
       <li><span class="voice" data-voice="new_analysis" aria-hidden="true">N</span>New analysis</li>
     </ul>
     <div class="account" id="account" hidden>
+      <button type="button" id="recent" aria-haspopup="dialog">History</button>
       <button type="button" id="new-conversation">New conversation</button>
       <span id="user"></span>
       <button type="button" id="sign-out">Sign out</button>
     </div>
   </header>
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="history-head">
+      <h2 id="history-title">Recent conversations</h2>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </div>
+    <p>Only your conversations on this server appear here. Idle conversations expire.</p>
+    <p id="history-message" role="status"></p>
+    <ol id="threads"></ol>
+  </dialog>
 
   <p class="unevaluated" id="unevaluated" hidden>
     Internal testing only. This release hasn't passed the full evaluation, so don't share its answers with clients or pilot users.
@@ -52,10 +62,11 @@
   <form class="composer" id="composer" hidden>
     <label for="question">Your question</label>
     <div class="entry">
-      <textarea id="question" rows="2" maxlength="2000" autocomplete="off"></textarea>
+      <textarea id="question" rows="2" maxlength="2000" autocomplete="off" aria-describedby="shortcuts"></textarea>
       <button type="submit" id="ask">Ask</button>
     </div>
     <p class="form-error" id="form-error" role="alert"></p>
+    <span id="shortcuts">Enter to ask · Shift + Enter for a new line</span>
     <p class="fine-print">Research evidence, not investment advice. Questions and answers are logged under your name. <span id="release"></span></p>
   </form>
 

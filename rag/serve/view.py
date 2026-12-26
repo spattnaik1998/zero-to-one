@@ -19,6 +19,20 @@ CHECKS = {
 }
 
 
+def evidence_notes(calls):
+    """Describe gaps without sending raw tool errors or inputs to the browser."""
+    notes = []
+    for call in calls:
+        if call.name == "run_analysis" and not call.ok:
+            notes.append("A requested analysis could not run. Check the supported recipe and filters.")
+        elif call.name in {"search_notes", "search_analysis", "find_data"}:
+            if not call.ok:
+                notes.append("An evidence search failed. Try the lookup again.")
+            elif not call.result.get("results"):
+                notes.append("A search found no matching evidence. Try broader terms or fewer filters.")
+    return list(dict.fromkeys(notes))
+
+
 def answer_view(checked, record: dict, session) -> dict:
     answer = checked.answer
     voices = Evidence.from_calls(session.calls_history).sources
@@ -62,6 +76,8 @@ def answer_view(checked, record: dict, session) -> dict:
         notice = "The answer came back empty. Ask again."
 
     return {
+        "snapshot_id": session.toolset.release.manifest.get("snapshot_id"),
+        "evidence_notes": evidence_notes(checked.all_tool_calls),
         "segments": segments, "sources": list(sources.values()), "figures": figures, "notice": notice,
         "flagged": checked.flagged, "revised": checked.revised,
         "failed_checks": [{"check": CHECKS.get(x.rule, x.rule), "detail": x.detail}

@@ -174,6 +174,17 @@ class Chat:
         return {"id": c.id, "release_id": c.session.release_id, "evaluated": c.evaluated,
                 "turns": copy.deepcopy(c.turns)}
 
+    def recent(self, user: str) -> dict:
+        """Only in-memory threads visible to this analyst. Listing never extends expiry."""
+        with self._lock:
+            now = self.clock()
+            mine = sorted((c for c in self._conversations.values()
+                           if c.user == user and c.turns and (c.working or now - c.used <= IDLE_S)),
+                          key=lambda c: c.used, reverse=True)
+            return {"items": [{"id": c.id, "title": c.turns[0]["question"][:120],
+                               "count": len(c.turns), "working": c.working}
+                              for c in mine[:MAX_CONVERSATIONS]]}
+
     def get(self, user: str, conversation_id: str) -> dict:
         with self._lock:
             return self._snapshot(self._owned(user, conversation_id))

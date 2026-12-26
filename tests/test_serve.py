@@ -354,7 +354,7 @@ def site(toolset, tmp_path):
 
 
 @pytest.mark.parametrize("method, path", [
-    ("GET", "/api/me"), ("POST", "/api/conversations"), ("GET", "/api/conversations/{cid}"),
+    ("GET", "/api/me"), ("GET", "/api/conversations"), ("POST", "/api/conversations"), ("GET", "/api/conversations/{cid}"),
     ("POST", "/api/conversations/{cid}/questions"), ("GET", "/api/conversations/{cid}/questions/0"),
     ("GET", "/api/conversations/{cid}/figures/h1_fig1_ccdf.png"), ("POST", "/api/sign-out")])
 def test_every_endpoint_needs_a_sign_in(site, method, path):
@@ -470,3 +470,25 @@ def test_the_chat_cannot_be_exposed_and_needs_a_named_user(extra):
     with pytest.raises(SystemExit):
         main(argv)
     assert ADDRESS == "127.0.0.1"
+
+
+def test_history_lists_only_own_questions(site):
+    client = site.client
+    client.script["Private research"] = [reply(said("Hello."))]
+    assert site.ana.get("/api/conversations")[2] == {"items": []}
+    assert site.ana.post(f"/api/conversations/{site.cid}/questions", {"question": "Private research"})[0] == 202
+    site.ana.wait(site.cid)
+    assert site.ana.get("/api/conversations")[2]["items"] == [
+        {"id": site.cid, "title": "Private research", "count": 1, "working": False}]
+    assert site.ben.get("/api/conversations")[2] == {"items": []}
+    assert site.ben.get(f"/api/conversations/{site.cid}")[0] == 404
+
+
+def test_evidence_gaps_do_not_leak_raw_errors():
+    from rag.serve.view import evidence_notes
+    failed = NS(name="search_notes", ok=False, error="private details")
+    empty = NS(name="find_data", ok=True, result={"results": []})
+    unsupported = NS(name="run_analysis", ok=False, error="private details")
+    notes = evidence_notes([failed, failed, empty, unsupported])
+    assert len(notes) == 3 and "private" not in str(notes)
+    assert "failed" in notes[0] and "no matching" in notes[1] and "could not run" in notes[2]

@@ -148,6 +148,9 @@ class Me(Base):
 
 
 class Conversations(Base):
+    def get(self):
+        self.send(self.chat.recent(self.user))
+
     async def post(self):
         record = self.get_query_argument("resume", None)
         if record:

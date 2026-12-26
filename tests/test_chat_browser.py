@@ -44,7 +44,7 @@ def page(toolset, tmp_path):
         browser = Browser(BROWSER, tmp_path / "profile")
         try:
             browser.resize(1280, 860)
-            yield NS(browser=browser, client=client, url=f"http://127.0.0.1:{port}/", code=auth.codes["ana"],
+            yield NS(png=png.getvalue(), browser=browser, client=client, url=f"http://127.0.0.1:{port}/", code=auth.codes["ana"],
                      audit=AuditLog(tmp_path / "log"))
         finally:
             browser.close()
@@ -163,3 +163,69 @@ def test_nothing_overflows_sideways(page, width):
     ask(page, QUESTION)
     b.wait("document.querySelector('figure img')?.complete")
     assert b.js("document.documentElement.scrollWidth") <= width
+
+
+@pytest.mark.parametrize("width", [360, 1280])
+def test_history_keyboard_and_evidence_return(page, width):
+    b = page.browser
+    b.resize(width, 800)
+    sign_in(page)
+    ask(page, QUESTION)
+    b.js("document.querySelector('.cite').focus()")
+    b.press_enter()
+    b.wait("document.activeElement.matches('.source summary')")
+    b.js("document.querySelector('.return-link').focus()")
+    b.press_enter()
+    b.wait("document.activeElement.matches('.cite')")
+    sent = len(page.client.requests)
+    b.js("document.querySelector('#new-conversation').click()")
+    b.wait("!document.querySelector('#start').hidden")
+    b.js("document.querySelector('#recent').focus()")
+    b.press_enter()
+    b.wait("!!document.querySelector('dialog[open] .thread')")
+    assert b.js("document.querySelector('.thread span').textContent") == QUESTION
+    assert b.js("document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth")
+    b.js("document.querySelector('.thread').focus()")
+    b.press_enter()
+    b.wait(DONE.format(n=0))
+    assert b.js("document.activeElement.matches('.question')")
+    assert "Source freshness unverified" in b.js("document.querySelector('.turn-margin').innerText")
+    assert len(page.client.requests) == sent
+    b.js("document.querySelector('#sign-out').click()")
+    b.wait("!document.querySelector('#sign-in').hidden")
+    assert QUESTION not in b.js("document.body.textContent")
+    assert b.problems == []
+
+
+def test_service_error_edit_and_refusal(page):
+    b = page.browser
+    page.client.script["Can I buy it?"] = [RuntimeError("private failure"), reply(said("Declined"), stop="refusal")]
+    sign_in(page)
+    b.type("#question", "Can I buy it?")
+    b.press_enter()
+    b.wait("!!document.querySelector('.edit-question')")
+    assert "private failure" not in b.js("document.body.textContent")
+    b.js("document.querySelector('.edit-question').click()")
+    assert b.js("document.activeElement.value") == "Can I buy it?"
+    assert len(page.client.requests) == 1
+    b.press_enter()
+    b.wait(DONE.format(n=1))
+    assert "declined" in b.js("document.querySelectorAll('.turn')[1].innerText")
+    assert "Passed the check" not in b.js("document.querySelectorAll('.turn')[1].innerText")
+
+
+def test_narrow_reanalysis(page, toolset, tmp_path, monkeypatch):
+    import test_analysis as fixture
+    toolset.panels_dir = tmp_path
+    toolset._sandbox = fixture.FakeSandbox()
+    monkeypatch.setattr(fixture, "PNG", page.png)
+    page.client.script["Redo for software"], _ = fixture._script(toolset)
+    b = page.browser
+    b.resize(360, 800)
+    sign_in(page)
+    ask(page, "Redo for software")
+    b.wait("document.querySelector('figure img')?.naturalWidth === 900")
+    assert "New analysis" in b.js("document.querySelector('.analysis-label').textContent")
+    assert "0.85" in b.js("document.querySelector('.answer').innerText")
+    assert b.js("document.documentElement.scrollWidth <= 360")
+    assert not b.problems

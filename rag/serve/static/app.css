@@ -174,3 +174,45 @@ figcaption { margin-top: 0.35rem; color: var(--muted); }
 @media print {
   .composer, .account { display: none !important; }
 }
+
+/* Keep source navigation visible above the sticky question box. */
+html { scroll-padding-bottom: 13rem; }
+#shortcuts, .source-kind { font-size: .8125rem; color: var(--muted); }
+.source-kind { margin: .4rem 0 .4rem 3.4rem; font-weight: 600; }
+.source-heading { margin: 0 0 .75rem; font-size: 1rem; }
+.source + .source { border-top: 1px solid var(--rule); }
+.source summary { padding-block: .65rem; }
+.source summary::after { content: "+"; margin-left: auto; }
+.source details[open] summary::after { content: "−"; }
+.return-link, .edit-question, .history-head button {
+  color: var(--thiel); padding: .45rem .65rem; background: var(--paper);
+  border: 1px solid var(--rule); border-radius: .35rem;
+}
+.return-link { margin: .25rem 0 .75rem 3.4rem; }
+.edit-question { margin-top: .5rem; }
+.analysis-label {
+  border-left: .25rem solid var(--new-analysis); color: var(--new-analysis);
+  padding: .6rem .85rem; background: #f6f1fa; font-weight: 600;
+}
+#history-dialog {
+  width: min(32rem, 94vw); max-height: 80dvh; padding: 1.25rem;
+  border: 1px solid var(--rule); border-radius: .8rem; color: var(--ink);
+  box-shadow: 0 1rem 4rem #10233430;
+}
+#history-dialog::backdrop { background: #14243566; }
+.history-head { display: flex; justify-content: space-between; gap: .6rem; align-items: center; }
+.history-head h2 { margin: 0; font: 600 1.4rem var(--reading); }
+#history-dialog p { color: var(--muted); }
+#threads { padding: 0; list-style: none; margin: 0; }
+.thread { display: grid; text-align: left; gap: .2rem; width: 100%; background: var(--paper);
+  border: 0; border-top: 1px solid var(--rule); padding: .8rem; overflow-wrap: anywhere; }
+.thread small { color: var(--muted); }
+.thread[aria-current] { box-shadow: inset 3px 0 var(--evidence); background: #eef8f4; }
+.thread:hover, .account button:hover, .return-link:hover { background: var(--margin); }
+@media (max-width: 40rem), (max-height: 34rem) {
+  .composer { position: static; }
+  html { scroll-padding-bottom: 1rem; }
+  .account { gap: .5rem; }
+  .account button { min-height: 44px; }
+  #user { overflow-wrap: anywhere; }
+}
