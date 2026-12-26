@@ -53,3 +53,17 @@ def test_ledger(change):
     accounting(report, ledger)
     with pytest.raises(ValueError):
         accounting(report, {**ledger, **change})
+
+
+def test_fresh_budget_is_independent_of_report_and_ledger():
+    usage = dict(spent_usd=30, unresolved_usd=0, attempts=1, stopped=False)
+    report = dict(accounting=usage, stopped=False, spent_usd=30, max_cost_usd=30)
+    ledger = dict(usage, pending=[], limit_usd=30)
+    accounting(report, ledger, 30)
+    with pytest.raises(ValueError):
+        accounting(report, ledger, 40)
+    with pytest.raises(ValueError):
+        accounting(dict(report, max_cost_usd=40), dict(ledger, limit_usd=40), 30)
+    usage["spent_usd"] = 30.01
+    with pytest.raises(ValueError):
+        accounting(dict(report, spent_usd=30.01), dict(ledger, spent_usd=30.01), 30)

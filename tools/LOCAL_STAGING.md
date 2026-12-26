@@ -109,7 +109,10 @@ evaluation override to enroll a pilot.
 From the repository root in the evaluated Python environment, run
 `python -I tools/audit_full.py build/p03full`. Use the private workspace with
 the original freeze.json, release, trusted seals and eval directory. This
-review expects the snapshot 4 run with a $40 allowance and usage-full.jsonl.
+review expects snapshot 4 and usage-full.jsonl. The original run defaults
+to $40. For the separately authorized $30 run use
+`python -I tools/audit_full.py build/p03final --limit-usd 30`. Supply the
+approved ceiling independently of the recorded usage.
 It reads no API credentials and makes no provider calls.
 
 The review checks the report seal, candidate and system fingerprints, question
@@ -122,3 +125,11 @@ A valid run can still fail quality checks. Exit 1 with a JSON summary means
 promotion is blocked. An exception means evidence could not be verified.
 Exit 0 confirms eligibility only. Promotion and authenticated smoke testing
 remain separate steps. Never combine runs or edit a report to clear a gate.
+
+After a passing audit and promotion of the matching release in the isolated
+staging workspace, use the evaluated Python environment to run
+`python -I tools/stage_smoke.py . build/p03final build/p03final/smoke --evaluated`.
+Use a new smoke output directory for each attempt. This checks CURRENT,
+the real promotion gate and the authenticated loopback application with
+synthetic users and scripted provider responses. It does not deploy to a
+client, enable pilot access or make additional paid requests.

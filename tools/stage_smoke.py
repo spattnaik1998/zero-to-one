@@ -43,7 +43,7 @@ class DrillIdentity:
         self.auth.sign_out(token)
 
 
-def run(app, evidence, durable):
+def run(app, evidence, durable, *, evaluated=False):
     if not sys.flags.isolated or not __debug__:
         raise RuntimeError("Use python -I with assertions enabled")
     sys.path[:0] = [str(app), str(ROOT / "tools"), str(ROOT / "tests")]
@@ -62,10 +62,21 @@ def run(app, evidence, durable):
     from rag.tools.toolset import Toolset
     pilot = Pilot.model_validate_json((ROOT / "tools/pilot.example.json").read_bytes())
     frozen = json.loads((evidence / "freeze.json").read_bytes())
+    from rag.eval.meter import EMBED
+    from rag.eval.run import _NoEmbedder, promotable
     settings = replace(load_settings(environ={}, dotenv={}), build_dir=app / "build")
+    if evaluated:
+        # Use the actual local staging pointer and gate, without provider credentials.
+        settings = replace(settings, build_dir=evidence, embedding_model=EMBED)
     rel = open_release(settings)
     assert rel.release_id == frozen["release"] and rel.manifest["content_digest"] == frozen["digest"]
-    assert rel.manifest["models"]["embedding_model"] == LocalIndex.model
+    if evaluated:
+        assert rel.lineage and rel.manifest["models"]["embedding_model"] == EMBED
+        eligible, reason = promotable(settings, rel.release_id)
+        if not eligible:
+            raise ValueError(reason)
+    else:
+        assert rel.manifest["models"]["embedding_model"] == LocalIndex.model
     durable.mkdir(parents=True, exist_ok=False)
     now = [0]
     identity = DrillIdentity(pilot, lambda: now[0])
@@ -73,7 +84,18 @@ def run(app, evidence, durable):
     script = {question: [reply(call("check", "get_claim", id="H2"), stop="tool_use"),
                          reply(said("H2 partly holds.", "claim:H2"))],
               "outage": [ConnectionError("private-diagnostic")]}
-    chat = make_chat(Toolset(rel, LocalIndex()), ScriptedClaude(script), durable / "audit", evaluated=False)
+    if evaluated:
+        from rag.agent.orchestrator import Session
+        from rag.serve.chat import Chat
+
+        def open_base(config, release_id):
+            assert release_id == frozen["release"]
+            tools = Toolset(open_release(config, release_id), _NoEmbedder(EMBED))
+            return Session(tools, ScriptedClaude(script), config.claude_model)
+
+        chat = Chat(settings, AuditLog(durable / "audit"), open_base=open_base)
+    else:
+        chat = make_chat(Toolset(rel, LocalIndex()), ScriptedClaude(script), durable / "audit", evaluated=False)
     with serving(chat, auth=identity) as (port, auth):
         a, b = Http(port), Http(port)
         codes = auth.auth.codes
@@ -82,7 +104,7 @@ def run(app, evidence, durable):
         assert a.post("/api/sign-in", {"code": codes[pilot.access.operators[0]]})[0] == 401
         a.sign_in(codes[first])
         b.sign_in(codes[second])
-        assert a.get("/api/me")[2] == {"release_id": rel.release_id, "user": first, "evaluated": False}
+        assert a.get("/api/me")[2] == {"release_id": rel.release_id, "user": first, "evaluated": evaluated}
         for prompt in ("outage", question):
             cid = a.post("/api/conversations")[2]["id"]
             path = f"/api/conversations/{cid}"
@@ -104,7 +126,7 @@ def run(app, evidence, durable):
         assert b.get("/api/me")[0] == 401 and a.post("/api/sign-in", {"code": codes[second]})[0] == 401
     log = AuditLog(durable / "audit")
     assert not log.verify() and [row["event"] for _, _, row in log.records()] == ["error", "answer"]
-    result = dict(release=rel.release_id, evaluated=False, pilot_access=False, outage_recovered=True,
+    result = dict(release=rel.release_id, evaluated=evaluated, pilot_access=False, outage_recovered=True,
                   isolation=True, role_revocation=True, expiry=True, audit_verified=True, lookup_seconds=seconds)
     (durable / "smoke.json").write_text(json.dumps(result, indent=2))
     print(result)
@@ -112,7 +134,9 @@ def run(app, evidence, durable):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--evaluated", action="store_true",
+                        help="Check the already promoted local release under EVIDENCE using scripted replies")
     for name in ("app", "evidence", "durable"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
-    run(args.app.resolve(), args.evidence.resolve(), args.durable.resolve())
+    run(args.app.resolve(), args.evidence.resolve(), args.durable.resolve(), evaluated=args.evaluated)

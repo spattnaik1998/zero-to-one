@@ -43,17 +43,17 @@ def paired(report, items, rows):
     return failures, incomplete
 
 
-def accounting(report, ledger):
+def accounting(report, ledger, limit=40):
     usage = report["accounting"]
     require(not report["stopped"] and not usage["stopped"] and not ledger["pending"]
             and ledger["unresolved_usd"] == usage["unresolved_usd"] == 0, "Unsettled run")
     require(ledger["attempts"] == usage["attempts"] > 0
-            and ledger["limit_usd"] == report["max_cost_usd"] == 40
-            and 0 <= ledger["spent_usd"] == usage["spent_usd"] == report["spent_usd"] <= 40,
+            and ledger["limit_usd"] == report["max_cost_usd"] == limit
+            and 0 <= ledger["spent_usd"] == usage["spent_usd"] == report["spent_usd"] <= limit,
             "Spending mismatch")
 
 
-def audit(base):
+def audit(base, limit=40):
     pin = json.loads((base / "freeze.json").read_bytes())
     settings = load_settings(environ={"RAG_BUILD_DIR": str(base.resolve()), "OPENAI_EMBEDDING_MODEL": EMBED}, dotenv={})
     rid = pin["release"]
@@ -71,7 +71,7 @@ def audit(base):
         settings.claude_model, settings.claude_provider, DEFAULT_EFFORT), "System drift")
     require(report["full_golden_set"] and report["accounting"]["ledger"] == "usage-full.jsonl",
             "Expected full metered run")
-    accounting(report, reconcile(directory / "usage-full.jsonl"))
+    accounting(report, reconcile(directory / "usage-full.jsonl"), limit)
     folder = directory / report["run"]
     require((folder / "report.json").read_bytes() == path.read_bytes(), "Report copy mismatch")
     tools = Toolset(rel, run._NoEmbedder(settings.embedding_model))
@@ -92,6 +92,9 @@ def audit(base):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    result = audit(parser.parse_args().workspace)
+    parser.add_argument("--limit-usd", type=int, choices=(30, 40), default=40,
+                        help="Independently authorized ceiling for this run")
+    args = parser.parse_args()
+    result = audit(args.workspace, args.limit_usd)
     print(json.dumps(result, indent=2))
     sys.exit(0 if result["promotable"] else 1)
