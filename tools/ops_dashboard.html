@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operations · Ask Zero to One</title><link rel="stylesheet" href="/ops.css"><script defer src="/ops.js"></script></head>
+<body>
+<header><div><strong>Ask Zero to One</strong><span>Operations</span></div><button id="logout" hidden>Sign out</button></header>
+<main>
+<div class="heading"><div><p class="kicker">OPERATOR WORKSPACE</p><h1>System overview</h1></div>
+<button id="refresh" hidden>Refresh checks</button></div>
+<p id="status" role="status">Checking access…</p>
+<section id="workspace" hidden>
+<div class="summary"><div><span>Deployment</span><strong>On hold</strong></div>
+<div><span>Checks unavailable</span><strong id="missing"></strong></div>
+<div><span>Items to review</span><strong id="count"></strong></div></div>
+<nav aria-label="Filter checks"><button id="all" aria-pressed="true">All checks</button>
+<button id="issues" aria-pressed="false">Needs review</button></nav>
+<div id="cards"></div>
+<p>Historical results reflect their recorded runs. Refresh reads local evidence only.</p>
+</section></main></body></html>
