@@ -103,3 +103,22 @@ normal complete provider-backed evaluation with the baseline enabled. Inspect
 every blocking gate and the matched report seal before promotion. Repeat the
 authenticated smoke on that version. Never use the simulation report or a local
 evaluation override to enroll a pilot.
+
+## Reviewing the full P03 run offline
+
+From the repository root in the evaluated Python environment, run
+`python -I tools/audit_full.py build/p03full`. Use the private workspace with
+the original freeze.json, release, trusted seals and eval directory. This
+review expects the snapshot 4 run with a $40 allowance and usage-full.jsonl.
+It reads no API credentials and makes no provider calls.
+
+The review checks the report seal, candidate and system fingerprints, question
+definitions, paired answer coverage and settled spending. It recomputes
+aggregate metrics and the gate decision from the saved item scores. The seal
+covers the report. It does not authenticate the raw answer text, and this
+review does not re-grade prose. Keep the original evidence access restricted.
+
+A valid run can still fail quality checks. Exit 1 with a JSON summary means
+promotion is blocked. An exception means evidence could not be verified.
+Exit 0 confirms eligibility only. Promotion and authenticated smoke testing
+remain separate steps. Never combine runs or edit a report to clear a gate.
