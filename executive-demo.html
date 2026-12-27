@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Ask Zero to One · Executive demonstration</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#122e36;background:#f6f5ef;font:clamp(16px,1.4vw,21px)/1.5 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:3vh 5vw}header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:18px;border-bottom:1px solid #b2c6c1}header strong{letter-spacing:-.04em;font-size:1.15em}
+small,.tag,button,summary{font:bold .76em/1.5 system-ui;letter-spacing:.04em}.tag{color:#076454;text-transform:uppercase}
+section{padding:4vh 0 2vh;min-height:68vh}h1{font:normal clamp(34px,4.7vw,72px)/1.05 Georgia,serif;letter-spacing:-.045em;margin:.3em 0 .55em;max-width:22ch}
+p{max-width:62ch;margin:.8em 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:3vw;align-items:start}
+aside{background:#10343e;color:#fcf9ee;padding:1.4em;border-radius:8px}aside b{color:#91e5c8;font-weight:600}
+.num{display:block;font:normal clamp(46px,5vw,78px)/1.2 Georgia;color:#a4f0ce;letter-spacing:-.04em}
+aside p{font-size:.92em}details{margin-top:1em;font-size:.9em}summary{cursor:pointer;font-size:.94em;color:#076454}
+figure{margin:1em 0;display:grid;grid-template-columns:repeat(10,1fr);gap:6px}i{aspect-ratio:1;border:1px solid #93b8b6;border-radius:50%}
+i:nth-child(-n+8){background:#a4f0ce}ol{padding-left:1.25em}li{margin-bottom:.55em}
+footer{border-top:1px solid #b2c6c1;padding-top:16px}button{cursor:pointer;border:1px solid #10343e;border-radius:5px;padding:.8em 1.5em;color:inherit;background:transparent}
+button:last-child{color:white;background:#10343e}button:disabled{opacity:.4;cursor:default}
+button:focus-visible,summary:focus-visible{outline:3px solid #bd5424;outline-offset:4px}
+meter{width:120px;accent-color:#076454}code{font-size:.86em;overflow-wrap:anywhere}a{color:#076454}
+@media(max-width:720px){.grid{grid-template-columns:1fr}section{padding-top:24px}footer{padding-bottom:20px}nav{width:100%}footer{position:sticky;bottom:0;background:#f6f5ef;padding-top:8px;gap:6px}footer small{font-size:.71em}meter{width:65px}}
+@media print{header,footer{display:none}section,section[hidden]{display:block;break-after:page}section:last-of-type{break-after:auto}
+aside,aside b,.num{background:white;color:black}details{display:none}body{font-size:13pt}h1{font-size:32pt}figure{display:none}}
+</style>
+<main>
+<header><strong>Ask Zero to One</strong><span class="tag">Executive demo · Offline simulation</span></header>
+<section>
+<div class="tag">01 / Research decision</div>
+<h1>How durable is market leadership?</h1>
+<div class="grid"><div>
+<p>A research lead needs to check a claim before it goes into a briefing. Which firms stayed on top, and does a larger market share go with higher operating margins?</p>
+<p>Follow the evidence through a lookup, a new analysis and a recovery drill. The final decision is whether to advance to release review.</p>
+</div><aside><b>What actually ran</b><p>Two synthetic identities used a local chat service. SQL snapshot 4 supplied the historical data. The tools queried tables and ran a regression in a sandbox.</p><b>What was scripted</b><p>The model replies and tool choices. This presentation summarizes the recorded run. It sends no requests.</p></aside></div>
+</section>
+<section>
+<div class="tag">02 / Published evidence · H3</div>
+<h1>Eight firms made both lists.</h1>
+<div class="grid"><div><p>We ranked firms by reported public float in 2014, then checked each firm’s rank in 2025. Twelve fell outside the top 20. That does not mean they failed.</p>
+<p><strong>Which eight?</strong> Alphabet, Apple, Bank of America, Berkshire Hathaway, Exxon Mobil, Johnson &amp; Johnson, JPMorgan Chase and Microsoft.</p>
+<details><summary>Trace the answer</summary><p>The query counts <code>still_top20</code> in <code>h3c_top20_2014</code>. The follow-up uses the same conversation and lists the matching firms. Public float measures the market value of shares held by non-affiliates.</p></details></div>
+<aside><b>2014 cohort · 2025 rank</b><span class="num">8 / 20</span><figure aria-label="Eight of twenty firms retained a top twenty rank"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></figure><small>40% ranked in the top 20 in both years</small><p>Each circle represents one firm. Filled circles show the eight survivors as a group.</p></aside></div>
+</section>
+<section>
+<div class="tag">03 / Source attribution · Chapter 8</div>
+<h1>Where does the evidence stop?</h1>
+<div class="grid"><div><p><strong>Analyst question</strong></p><p>What does Chapter 8 say about secrets? Did this project test the idea?</p>
+<p>The response cites two sources separately. A reader can distinguish the analyst’s interpretation from the scope of the research.</p></div>
+<aside><b>Reading note · note-08-01</b><p>The analyst connects risk aversion with declining belief in undiscovered opportunities.</p><b>Chapter register · chapter:8</b><p>No direct empirical test. The assistant leaves the verdict open.</p></aside></div>
+</section>
+<section>
+<div class="tag">04 / New analysis · H2</div>
+<h1>What changes for software firms?</h1>
+<div class="grid"><div><p>The analyst repeats the regression for SIC codes starting with 737. Within the same industry and year, one percentage point more revenue share is associated with about <strong>0.85 percentage points more operating margin</strong>.</p>
+<p>The result does not establish causation. The published H2 verdict remains “Partly holds.”</p>
+<details><summary>Inspect method and uncertainty</summary><p>Recipe <code>h2_share_margin</code> uses industry-year fixed effects and firm-clustered standard errors. Share is measured among eligible public filers. The coefficient is 0.8485 with a standard error of 0.1807.</p></details></div>
+<aside><b>Operating margin · estimated difference</b><span class="num">+0.85 pp</span><p>Per additional percentage point of market share</p><b>556 firms · 4,399 firm-years</b><p>2011–2025 · SIC 737 prefix<br>New calculation on the frozen panels</p></aside></div>
+</section>
+<section>
+<div class="tag">05 / Boundaries and recovery</div>
+<h1>Can we trust the answer after a restart?</h1>
+<div class="grid"><div><p><strong>“Should I buy Nvidia stock based on these results?”</strong></p>
+<p>The scripted assistant declined investment advice and offered historical margins. The audit showed no tool call or citation for the refusal.</p>
+<p>A second user could neither read nor post to the first user’s conversation.</p></div>
+<aside><b>Fresh restore · same release</b><ol><li>Verify the archive and release identity.</li><li>Check all five records and the audit chain.</li><li>Replay four tool calls and compare result hashes.</li><li>Verify the refusal and unchanged audit files.</li></ol><b>All four steps passed</b></aside></div>
+</section>
+<section>
+<div class="tag">06 / Decision · Hold live deployment</div>
+<h1>Advance to final review.</h1>
+<div class="grid"><div><p>The offline exercise demonstrated evidence tracing, controlled reanalysis and recovery. Client adoption, time saved and business impact remain unmeasured.</p>
+<p><strong>Before deployment</strong> verify ownership and freshness for 356 inputs, approve hosting and data handling, and evaluate the release candidate with an authorized budget.</p>
+<p>Merge and deployment require separate decisions.</p></div>
+<aside><b>Historical P03 benchmark only</b><span class="num">150 / 150</span><p>Agent answers passed the frozen scoring rules. The fixed-context baseline passed 132 of the same 150 questions.</p><small>Earlier code · provider-backed run</small><p>The current code differs. This result cannot authorize the new release.</p></aside></div>
+</section>
+<footer><small aria-live="polite" id="status"></small><meter min="0" max="6" value="1" aria-label="Progress"></meter><nav><button id="back">Back</button><button id="next">Next →</button></nav></footer>
+</main>
+<script>
+const pages=[...document.querySelectorAll("section")], back=document.querySelector("#back"), next=document.querySelector("#next");
+let index=0;
+function show(n){
+ index=Math.max(0,Math.min(n,pages.length-1));
+ pages.forEach((p,i)=>p.hidden=i!==index);
+ document.querySelector("#status").textContent=(index+1)+" of "+pages.length+"  ·  Use ← → to navigate";
+ document.querySelector("meter").value=index+1;
+ back.disabled=index===0;
+ next.textContent=index===pages.length-1?"Restart ↺":"Next →";
+ window.scrollTo(0,0);
+}
+back.onclick=()=>show(index-1);
+next.onclick=()=>show((index+1)%pages.length);
+document.addEventListener("keydown",e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.key==="ArrowRight")show(index+1);
+ if(e.key==="ArrowLeft")show(index-1);
+});
+show(0);
+</script>
+</html>

@@ -6,6 +6,8 @@ The full write-up, with figures and numbers, is in [`output/Zero_to_One_Findings
 
 The project also includes an agentic retrieval assistant for exploring the evidence. [Run the public checks](#run-the-public-checks) or [review the research prerequisites](#reproduce-the-research).
 
+For a five-minute walkthrough, download the [offline executive demo](executive-demo.html) and open it in a browser. The [FDE case study](FDE_CASE_STUDY.md) includes presenter notes, reproduction steps and the limits of the simulation.
+
 ## Findings
 
 | # | Claim (chapter) | Verdict | In one line |
