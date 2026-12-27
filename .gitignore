@@ -4,6 +4,9 @@
 !.env.example
 data/raw/
 .venv/
+/.builder/
+/.runtime/
+/fixture-results.xml
 __pycache__/
 .ipynb_checkpoints/
 data/

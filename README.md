@@ -4,6 +4,8 @@ A claim-by-claim empirical test of Peter Thiel's *Zero to One* (published 16 Sep
 
 The full write-up, with figures and numbers, is in [`output/Zero_to_One_Findings.pdf`](output/Zero_to_One_Findings.pdf).
 
+The project also includes an agentic retrieval assistant for exploring the evidence. [Run the public checks](#run-the-public-checks) or [review the research prerequisites](#reproduce-the-research).
+
 ## Findings
 
 | # | Claim (chapter) | Verdict | In one line |
@@ -30,73 +32,46 @@ The full write-up, with figures and numbers, is in [`output/Zero_to_One_Findings
 | `07_H7_sales_vs_product` | Sales vs. product | SEC XBRL sales-and-marketing, R&D, revenue, public float |
 | `08_H8_computers_complement` | Computers complement humans | FRED; BLS OEWS occupational employment and wages; O\*NET work activities; AI Occupational Exposure (AIOE) |
 
-## Setup
+## Run the public checks
 
-Python 3.11+.
+Use Python 3.11, uv and PowerShell 7 from a fresh clone. Keep the checkout and its parent directories free of private `.env` files. Installation needs access to a package registry or a populated cache. The tests use fixtures and require neither SQL Server nor provider accounts.
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows; use `source .venv/bin/activate` elsewhere
-pip install -r requirements.txt
-pip install -r requirements-sql.txt
+```powershell
+uv venv --python 3.11 .venv
+uv pip install -r requirements-rag.txt
+uv pip check
+.\.venv\Scripts\python.exe -m rag --help
+.\.venv\Scripts\python.exe tools/fixture_ci.py --junitxml=fixture-results.xml
 ```
 
-Configure [the local research database](research_data/README.md) before running H1–H8. Only legacy acquisition paths need provider credentials. If needed for those paths, create a private `.env` file:
+Expect a zero exit code and a local JUnit report. The [fixture launcher](tools/fixture_ci.py) clears provider credentials and private test switches and limits Python socket connections to loopback. SQL integration, retained input, private panel and live provider tests can skip. Inspect the skip reasons before interpreting coverage.
 
-```
-SEC_USER_AGENT=Your Name you@example.com   # SEC requires a contact; also sent to BLS
-FRED_API_KEY=...                           # https://fred.stlouisfed.org/docs/api/api_key.html
-```
+[CI](.github/workflows/ci.yml) runs the public suite for pushes to `main` and `feature/**` and for pull requests. Open a pull request against `main` and review the checks on the submitted commit. Keep private evidence off hosted runners.
 
-## Running
+## Reproduce the research
 
-Each notebook calls the [research analysis package](research_analysis/README.md). Start with a fresh kernel and run all cells in order. For a headless run use the following command.
+| Task | Available in Git | Additional requirements |
+|---|---|---|
+| Review the findings | Eight [notebooks](notebooks/), [reference series](reference/), [published outputs](output/) and [analyst notes](sources/README.md) | None |
+| Rebuild H1–H8, panels and report | [Analysis modules](research_analysis/README.md), [database setup and migrations](research_data/README.md) | Local Windows SQL Server, Windows authentication, ODBC Driver 17 and a populated sealed snapshot |
+| Verify parity and recovery | [Private staging procedure](tools/STAGING.md) | Retained replay archive and checksum, comparison inventory, baseline frames and traces, and access to disposable test catalogs |
+| Evaluate or serve the assistant | [Release guide](rag/LINEAGE.md) and [staging checks](tools/LOCAL_STAGING.md) | Verified build, private release and trust files, approved provider access and spending limits |
 
-```bash
-jupyter nbconvert --to notebook --execute --inplace notebooks/01_H1_power_law.ipynb
-```
+Schema installation alone produces no research observations. Use the private builder environment and the snapshot 4 procedure in the staging guide for historical reproduction. The isolated rebuild runs all eight notebooks, panel exports and the report. Compare against the retained baseline before capturing lineage. Avoid running notebooks in place over published outputs. Keep raw downloads, credentials, private design documents, reports from evaluations and recovery packages outside Git.
 
-Then rebuild the report:
+## Ask Zero to One
 
-```bash
-python findings_report.py
-```
+The assistant searches an indexed release of the analyst’s notes and research findings. The book is excluded. Claude handles reasoning and OpenAI provides embeddings. Chat reads release artifacts without SQL credentials. Eight parameterized recipes for H1, H2, H3 and H7 run in an isolated process over cleaned SEC panels. Answers distinguish new analyses from published findings.
 
-H1 through H8 use [sealed SQL Server inputs](research_data/README.md). Set `THIEL_SQL_SNAPSHOT=4` before starting a notebook kernel to pin the combined economic, SEC, market and labor data. The readers default to the approved SQL snapshot.
+### Evaluation and release controls
 
-`THIEL_SYNTHETIC=1` is for testing only. Some inputs, including the YC directory and reference series, still require SQL Server.
+Ingestion, retrieval, evaluation and chat can incur charges. Obtain transfer and spending approval before using providers. The following templates describe the paired evaluation and its offline audit. Replace the placeholders with the same candidate ID and independently approved dollar ceiling. Use the active private builder environment and replace `build` if the build directory was overridden.
 
-## Ask Zero to One (in development)
-
-An agentic RAG assistant that answers questions about the book's arguments with cited evidence from the analyst's reading notes and the findings above (Thiel's own words appear only as the short quotations in the notebooks). Claude handles reasoning and OpenAI handles embeddings. See the [architecture overview](docs/README.md) and the [release lineage and recovery guide](rag/LINEAGE.md).
-
-```bash
-pip install -r requirements-rag.txt
-cp .env.example .env      # or add the new keys to your existing .env (see the note inside)
-python -m rag doctor      # checks keys, models, sources and analysis outputs
-# Set WORK to the isolated directory from the verified SQL build
-python tools/capture_lineage.py "$WORK"
-python -m rag ingest --research-build "$WORK"
-python -m rag release --research-build "$WORK"    # immutable candidate only
+```text
 python -m rag eval --release <id> --baseline --max-cost <approved-usd>
 python -I tools/audit_full.py build --release <id> --limit-usd <approved-usd>
-python -m rag release --promote <id>
-python -m rag ask "How many of the 2014 top-20 firms were still top 20 in 2025?"
-python -m rag serve --user you   # web chat on this computer; open the sign-in link it prints
-python -m rag audit      # verify the audit log of every answer
-python tools/inspect_lineage.py --record <record-id>
-python -m rag analysis --check   # show that the re-analysis sandbox refuses network, file writes and other reads
-pytest -q
 ```
 
-The analyst's notes are in `sources/notes/`. The book is not part of the corpus; see [`sources/README.md`](sources/README.md).
+The evaluation allowance covers the baseline, agent and query embeddings for one invocation. Budget separately for indexing and retries. Keep each `usage-<uuid>.jsonl` in `build/eval/<id>/` with its sealed report and run-specific freeze. The [audit guide](tools/LOCAL_STAGING.md) also covers historical `usage-full.jsonl` runs. Never merge attempts.
 
-The assistant can also run a **new analysis** on request, for example H2's market-share and margin regression for software firms only. It picks one of eight named recipes for H1, H2, H3 and H7 and sets their parameters (industries, years, thresholds); it never writes code. Each recipe runs in a separate, locked-down process with no network access, no file writes and limits on time and memory. It works on the cleaned SEC panels the notebooks used (`output/panels/`, written by `python panels.py`). With its default parameters, every recipe reproduces its notebook's published numbers, and the tests check all of them. Answers call these results a new analysis and never give them a verdict.
-
-## How it fits together
-
-- **`thiel_common.py`** holds all shared code: data fetchers with on-disk caching, SEC data cleaning (screening public float against total assets, fixing unit-scale errors, linking renamed or acquired companies), statistics helpers (power-law tail fits, fixed-effects OLS with clustered standard errors, weighted least squares), and the plot style.
-- **Each notebook** quotes its claim, runs the tests, saves figures to `output/figures/` and tables to `output/tables/`, and ends with a check cell that writes `output/hN_summary.json`.
-- **`findings_report.py`** builds the PDF from those summary files and figures only, so it can be re-run at any time. Hypotheses whose notebook has not run yet are listed as pending.
-- **`panels.py`** writes the cleaned SEC firm-year panels behind H1, H2, H3 and H7 to `output/panels/`, using `thiel_common`'s own builders on sealed SEC data, for the assistant's re-analysis recipes.
-- **`reference/`** holds inputs that cannot be downloaded by script (Ritter IPO tables, prices for delisted stocks).
+Promotion requires current evaluation evidence. Evaluated packaging also requires verified source ownership and freshness. Missing evidence blocks clearance. A simulated pilot grants no client access.

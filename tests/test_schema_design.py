@@ -14,7 +14,10 @@ def test_dictionary_matches_ddl():
 
 
 def test_deployed_schema_matches_reviewed_design():
-    assert scripts()[1][3] == SQL
+    # Preserve the independent fingerprint of the original reviewed DDL.
+    _, _, digest, deployed = scripts()[1]
+    assert digest == "2544de1ec50988918065dbad753b5534161e4e42b5be603e39beaa0b8f30f148"
+    assert deployed == SQL
     assert "COMMIT TRANSACTION" not in SQL.upper()
 
 

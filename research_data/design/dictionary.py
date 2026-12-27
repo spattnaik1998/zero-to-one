@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).parent
-SQL = (HERE / "stage22.sql").read_text(encoding="utf8")
+SQL = (HERE.parent / "sql/migrations/0002_research_schema.sql").read_text(encoding="utf8")
 
 
 def render():

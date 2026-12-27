@@ -1,8 +1,8 @@
 # Stage 2.2 | SQL Server data model
 
-16 December 2026 · Design validated on ZeroToOneResearch · Awaiting review before deployment
+Historical design validated on 16 December 2026. Migration 2 installed this schema. See the [database guide](../README.md) for later changes.
 
-[Proposed DDL](stage22.sql) · [Column dictionary](dictionary.md) · [Glossary](../../CONTEXT.md)
+[Migration 2 DDL](../sql/migrations/0002_research_schema.sql) · [Column dictionary](dictionary.md)
 
 ## Reading the model
 
@@ -85,10 +85,10 @@ erDiagram
 
 ### Deployment boundaries
 
-The original draft is preserved for comparison. Migration 0002 installs the same SQL. Migration 0003 adds ingestion controls. See the [current runbook](../README.md). The supplied verifier assumes the Stage 2.1 schema and always rolls back its own transactions. Never execute the raw draft directly on a populated target.
+Migration 0002 is the single copy of the reviewed SQL. The schema test pins the original digest. Migration 0003 adds ingestion controls. See the [current runbook](../README.md). The supplied verifier assumes the Stage 2.1 schema and always rolls back its own transactions. Never execute the DDL directly on a populated target.
 
 The original Stage 2.2 requirements called for atomic sealing, expected-input coverage, sanitized request keys, verified row counts, fallback-chain validation, parser-specific numeric conversion checks and restricted write procedures. The proposed triggers freeze sealed selections and snapshot headers. They do not freeze arbitrary direct writes to underlying facts. Keep direct table writes unavailable to routine identities. Grant loaders controlled execution and staging access, builders approved snapshot reads and chat no SQL access. No new grants are part of this draft.
 
 ## Verification
 
-Run python -m research_data.design.verify on the local version 1 development database. Run python -m research_data.design.dictionary after editing the DDL. Regenerate the private source profile with python tools/profile_inputs.py where the retained inputs are available.
+The historical verifier requires a disposable version 1 development database. The verifier and dictionary generator read the same immutable migration. Never edit an applied migration. Use the database guide to verify a current installation.

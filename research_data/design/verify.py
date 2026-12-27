@@ -5,7 +5,7 @@ import json
 
 from research_data.database import connect
 
-DDL = Path(__file__).with_name("stage22.sql")
+DDL = Path(__file__).resolve().parents[1] / "sql/migrations/0002_research_schema.sql"
 SETUP = """
 INSERT ingest.run(mode,state,code_revision) VALUES ('cache','validated','test'),('cache','validated','test2');
 INSERT ingest.source_input(provider,request_key,logical_name,parameters)
