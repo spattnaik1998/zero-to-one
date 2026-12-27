@@ -1,5 +1,7 @@
 # I03 validation and recovery
 
+For automated environment creation and recovery, follow the [deployment guide](DEPLOYMENT.md). The manual drill below uses disposable copies. A recovery pass alone cannot authorize serving.
+
 ## 1. Public fixtures
 
 On a clean checkout with Python 3.11, install requirements-rag.txt, then run

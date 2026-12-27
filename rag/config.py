@@ -1,6 +1,7 @@
 """Settings for the Ask Zero to One build.
 
-Values come from the process environment first, then from the nearest `.env`
+Packaged runtimes take settings from the process environment only.
+In a checkout values come from the environment first, then from the nearest `.env`
 found by walking up from the repo root. That is the same lookup `thiel_common`
 uses, so keep every key (SEC, Census, FRED, Anthropic, OpenAI) in that one file:
 a second, closer `.env` hides the first from both modules.
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
@@ -23,6 +24,8 @@ _LINE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
 def find_dotenv(start: Path = ROOT) -> Path | None:
     """Return the nearest `.env` at or above `start`, or None."""
+    if start == ROOT and ((ROOT / "RUNTIME").exists() or not (ROOT / "research_data").is_dir()):
+        return None
     for d in [start, *start.parents]:
         f = d / ".env"
         if f.is_file():
@@ -58,8 +61,8 @@ def read_dotenv(start: Path = ROOT) -> dict[str, str]:
 class Settings:
     claude_provider: str            # anthropic | bedrock | vertex | foundry
     claude_model: str
-    anthropic_api_key: str | None   # needed only when claude_provider == "anthropic"
-    openai_api_key: str | None
+    anthropic_api_key: str | None = field(repr=False)
+    openai_api_key: str | None = field(repr=False)
     embedding_model: str | None     # pinned: query vectors must match the released index
     sources_dir: Path
     build_dir: Path

@@ -2,7 +2,8 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import shutil
 import stat
 import sys
 import zipfile
@@ -55,20 +56,36 @@ def pack(build, rid, archive, *, evaluated=False, limit=None):
     return digest(archive)
 
 
+def members(bundle):
+    seen = set()
+    for item in bundle.infolist():
+        name = item.filename
+        parts = name.split("/")
+        if ("\\" in name or ":" in name or any(p in ("", ".", "..") or p.endswith((" ", "."))
+                or PureWindowsPath(p).is_reserved() for p in parts)
+                or name.casefold() in seen or stat.S_ISLNK(item.external_attr >> 16)):
+            raise ValueError("Unsafe archive path")
+        if any(p.lower().startswith(".env") or p.lower() in {
+                "current", "audit", "research_data", ".git", "__pycache__"
+        } or p.lower().endswith((".key", ".pem", ".pfx", ".pyc")) for p in parts):
+            raise ValueError("Private or mutable file in runtime archive")
+        seen.add(name.casefold())
+    return bundle.infolist()
+
+
 def restore(archive, expected, target):
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError("Staging archive digest mismatch")
         with zipfile.ZipFile(stream) as bundle:
+            entries = members(bundle)
             target.mkdir(parents=True, exist_ok=False)
-            for name in bundle.namelist():
-                parts = name.split("/")
-                if "\\" in name or ":" in name or any(p in ("", ".", "..") for p in parts):
-                    raise ValueError("Unsafe archive path")
+            for item in entries:
+                parts = item.filename.split("/")
                 dest = target.joinpath(*parts)
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                with dest.open("xb") as output:
-                    output.write(bundle.read(name))
+                with bundle.open(item) as source, dest.open("xb") as output:
+                    shutil.copyfileobj(source, output)
                 if parts[0] == "build":
                     dest.chmod(stat.S_IREAD)
 

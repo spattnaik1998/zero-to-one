@@ -278,8 +278,8 @@ class Chat:
             error = "The answer was withheld because it couldn't be saved to the audit log. Tell the operator."
         except ContextLimitError:
             error = "This conversation is too long to continue. Start a new one."
-        except Exception:
-            log.exception("question failed")
+        except Exception as exc:
+            log.error("question failed: %s", type(exc).__name__)
             error = "The question couldn't be answered because a service failed. Ask again in a moment."
         finally:
             session.on_event = None

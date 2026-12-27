@@ -376,7 +376,7 @@ def test_a_failed_revision_returns_the_first_answer_flagged(toolset):
         return real(**params)
     client.beta.messages.create = create
     r = ask_checked(session(toolset, client), "q")
-    assert r.flagged and not r.revised and r.answer.text == "Survival was 42%." and "Overloaded" in r.revision_error
+    assert r.flagged and not r.revised and r.answer.text == "Survival was 42%." and r.revision_error == "Overloaded"
 
 
 def test_the_record_keeps_both_attempts(toolset):

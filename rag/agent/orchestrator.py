@@ -377,9 +377,10 @@ def open_session(settings, release_id: str | None = None, **kwargs) -> Session:
     if not settings.anthropic_api_key or not settings.openai_api_key:
         raise RuntimeError("ANTHROPIC_API_KEY and OPENAI_API_KEY are both needed (python -m rag doctor)")
     release = open_release(settings, release_id)
-    from ..runtime import packaged
+    from ..runtime import check_environment, packaged
     if packaged():
         from ..eval.run import promotable
+        check_environment(settings)
         eligible, reason = promotable(settings, release.release_id)
         if not eligible or kwargs.get("effort", DEFAULT_EFFORT) != DEFAULT_EFFORT:
             raise RuntimeError(f"Packaged session requires the approved configuration: {reason}")

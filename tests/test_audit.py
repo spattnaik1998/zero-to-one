@@ -222,7 +222,7 @@ def test_a_failed_question_is_recorded_and_re_raised(toolset, tmp_path):
     with pytest.raises(Overloaded):
         ask_audited(s, "q", log)
     [r] = lines(log)
-    assert r["event"] == "error" and "Overloaded: 529 overloaded" in r["error"] and r["question"] == "q"
+    assert r["event"] == "error" and r["error"] == "Overloaded" and r["question"] == "q"
 
 
 def test_an_answer_that_cannot_be_recorded_is_not_returned(toolset, tmp_path):

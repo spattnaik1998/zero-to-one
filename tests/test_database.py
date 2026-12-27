@@ -62,6 +62,20 @@ def test_permissions(role):
                         permission
                     ).fetchval() == 0
                 assert conn.execute("SELECT IS_MEMBER('db_owner')").fetchval() == 0
+                for obj, permission, allowed_role in (
+                    ("research.data_health", "SELECT", "research_builder"),
+                    ("research.sec_frame", "SELECT", "research_builder"),
+                    ("ingest.publish_run", "EXECUTE", "research_loader"),
+                    ("ingest.stage_batch", "EXECUTE", "research_loader"),
+                    ("ingest.asset", "UPDATE", None),
+                    ("ingest.selection", "DELETE", None),
+                    ("ingest.snapshot", "INSERT", None),
+                ):
+                    # SQL Server can hide object metadata from the unprivileged principal.
+                    allowed = conn.execute(
+                        "SELECT COALESCE(HAS_PERMS_BY_NAME(?, 'OBJECT', ?), 0)", obj, permission
+                    ).fetchval()
+                    assert allowed == int(role == allowed_role), (role, obj, permission)
             finally:
                 conn.execute("REVERT")
         finally:

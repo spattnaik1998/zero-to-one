@@ -218,7 +218,7 @@ class AuditLog:
             "release_digest": session.toolset.release.manifest.get("content_digest"), "model": session.model,
             "code": code_identity(),
             "lineage": answer_lineage(session.toolset.release, []),
-            "effort": session.effort, "question": question, "error": f"{type(error).__name__}: {error}",
+            "effort": session.effort, "question": question, "error": type(error).__name__,
             "duration_ms": duration_ms,
         })
 

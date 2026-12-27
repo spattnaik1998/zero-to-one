@@ -63,6 +63,8 @@ Schema installation alone produces no research observations. Use the private bui
 
 Follow the [architecture diagrams and worked answer replay](ARCHITECTURE.md) to trace a result from SQL Server through the assistant to its supporting evidence.
 
+For private staging, use the [locked installation, recovery and security guide](tools/DEPLOYMENT.md). The offline drill exercises restoration and audit replay without activating a client deployment.
+
 The assistant searches an indexed release of the analyst’s notes and research findings. The book is excluded. Claude handles reasoning and OpenAI provides embeddings. Chat reads release artifacts without SQL credentials. Eight parameterized recipes for H1, H2, H3 and H7 run in an isolated process over cleaned SEC panels. Answers distinguish new analyses from published findings.
 
 ### Evaluation and release controls

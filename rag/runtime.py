@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from importlib.metadata import version, PackageNotFoundError
 import json
+import os
 import platform
 from pathlib import Path
 
@@ -39,6 +40,18 @@ def fingerprint(root=ROOT):
 
 def packaged(root=ROOT):
     return (root / "RUNTIME").exists() or not (root / "research_data").is_dir()
+
+
+def check_environment(settings, environ=None, root=ROOT):
+    """Deployment policy for real provider sessions, independent of release approval."""
+    env = os.environ if environ is None else environ
+    if any(env.get(key) for key in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL",
+                                    "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_BASE")):
+        raise ValueError("Provider endpoint or authentication override in packaged environment")
+    audit = settings.audit_dir.resolve()
+    for directory in (root.resolve(), settings.build_dir.resolve()):
+        if audit.is_relative_to(directory) or directory.is_relative_to(audit):
+            raise ValueError("Set RAG_AUDIT_DIR to separate durable storage")
 
 
 def binding(release, report, report_hash, health):

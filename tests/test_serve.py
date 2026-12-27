@@ -105,7 +105,7 @@ def test_an_answer_that_cannot_be_logged_is_withheld_and_forgotten(toolset, tmp_
     chat.close()
 
 
-def test_a_failure_is_logged_and_shows_no_internals(toolset, tmp_path):
+def test_a_failure_is_logged_and_shows_no_internals(toolset, tmp_path, caplog):
     error = RuntimeError(r"sk-secret-key leaked in C:\Users\someone\file.py")
     chat = make_chat(toolset, ScriptedClaude({"q": [error]}), tmp_path / "log")
     c = chat.create("ana")
@@ -114,6 +114,8 @@ def test_a_failure_is_logged_and_shows_no_internals(toolset, tmp_path):
     assert turn["state"] == "error" and "sk-secret" not in json.dumps(turn) and "Users" not in json.dumps(turn)
     [(_, _, record)] = list(AuditLog(tmp_path / "log").records())
     assert record["event"] == "error" and record["user"] == "ana"
+    assert record["error"] == "RuntimeError"
+    assert "sk-secret" not in caplog.text + json.dumps(record)
     chat.close()
 
 

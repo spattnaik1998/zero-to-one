@@ -578,8 +578,8 @@ def ask_checked(session, question: str) -> CheckedAnswer:
     try:
         second = session.ask(revision_request(v1))
     except Exception as e:                              # context limit, API error: keep the first answer
-        log.warning("revision failed: %s", e)
-        return CheckedAnswer(first, v1, v1, revised=False, revision_error=f"{type(e).__name__}: {e}")
+        log.warning("revision failed: %s", type(e).__name__)
+        return CheckedAnswer(first, v1, v1, revised=False, revision_error=type(e).__name__)
     session.emit("checking")
     v2 = verify(second, session.toolset, prior_calls=before + list(first.tool_calls), question=first.question)
     return CheckedAnswer(second, v2, v1, revised=True, first_answer=first)
