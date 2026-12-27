@@ -115,9 +115,10 @@ def test_wrong_meter_limit_stops_before_dispatch(tmp_path):
     from rag.eval.meter import Meter
     session = NS(toolset=NS(release=NS(lineage={"version": 2})))
     meter = Meter(2, tmp_path / "usage.jsonl")
+    initial_ledger = meter.path.read_bytes()
     with pytest.raises(ValueError, match="allowance"):
         run.evaluate(session, settings=NS(build_dir=tmp_path), meter=meter, max_cost=1)
-    assert meter.path.read_bytes() == b""
+    assert meter.path.read_bytes() == initial_ledger
 
 
 @pytest.fixture
