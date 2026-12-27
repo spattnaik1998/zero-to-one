@@ -206,7 +206,8 @@ def test_metered_trial_report(toolset, tmp_path, monkeypatch, allowance, answere
     meter = Meter(allowance, tmp_path / "usage.jsonl")
     meter.attach(base)
     baseline = Baseline(toolset, base.client, base.model)
-    report = evaluate(base, baseline=baseline, items=ITEMS[:1], out_dir=tmp_path,
+    # The advice fixture completes without a revision, so only two requests are charged.
+    report = evaluate(base, baseline=baseline, items=ITEMS[-1:], out_dir=tmp_path,
                       max_cost=allowance, meter=meter)
     assert report["B0"]["answered"] == report["B1"]["answered"] == answered
     assert len(client.requests) == 2 * answered
@@ -508,3 +509,42 @@ def test_a_revision_s_query_citation_is_credited_to_the_first_attempt_s_query(to
     revised = answer("Two.", ["query:abc"])
     assert score(r, revised, VERDICTS, {})["citation_precision"] == 0
     assert score(r, revised, VERDICTS, {}, calls=[q])["citation_precision"] == 1
+
+
+def test_cli_pins_a_distinct_ledger_and_freeze_per_run(toolset, tmp_path, monkeypatch):
+    from rag import __main__ as cli
+    from rag.agent import orchestrator
+    from rag.eval.meter import EMBED
+    from rag.sources import sha256
+    from tools.audit_full import check_ledger
+
+    settings = load_settings(environ={"RAG_BUILD_DIR": str(tmp_path)}, dotenv={})
+    args = NS(release=toolset.release.release_id, effort=DEFAULT_EFFORT, max_cost=1,
+              baseline=True, limit=1, category=["adversarial"], workers=1)
+    fake = NS(model=EMBED, client=NS(with_options=lambda **kw: NS(embeddings=NS())))
+    monkeypatch.setattr(toolset, "embedder", fake)
+
+    def open_fake(*args, **kwargs):
+        fake.client = NS(with_options=lambda **kw: NS(embeddings=NS()))
+        client = good_client()
+        client.with_options = lambda **options: client
+        return session(toolset, client)
+
+    monkeypatch.setattr(orchestrator, "open_session", open_fake)
+    from rag.eval import run
+    original = run.evaluate
+    monkeypatch.setattr(run, "evaluate", lambda *a, **kw: original(*a, items=ITEMS[-1:], **kw))
+    for _ in range(2):
+        assert cli.evaluate(settings, args) == 1  # a subset never qualifies
+    directory = report_dir(settings, args.release)
+    reports = list((directory / "runs").glob("*/report.json"))
+    assert len(reports) == 2
+    names = set()
+    for path in reports:
+        report = json.loads(path.read_bytes())
+        check_ledger(directory, report, 1)
+        names.add(report["accounting"]["ledger"])
+        freeze = path.parent / "freeze.json"
+        assert sha256(freeze) == report["freeze_sha256"]
+        assert json.loads(freeze.read_bytes())["questions"] == report["golden_digest"]
+    assert len(names) == 2

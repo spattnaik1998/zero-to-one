@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--category", action="append", default=[], choices=list(("verdict", "numeric", "chapter",
                    "method", "cross", "adversarial", "reanalysis")), help="only these categories (a trial; cannot promote)")
     e.add_argument("--workers", type=int, default=4, help="questions answered in parallel")
-    e.add_argument("--max-cost", type=float, default=40.0, help="USD allowance for estimated chat and embedding requests")
+    e.add_argument("--max-cost", type=float, required=True, help="Approved USD allowance for chat and embedding requests")
     e.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], default="medium")
     r.add_argument("--allow-dirty", action="store_true", help="allow uncommitted release inputs (local trials)")
     a = sub.add_parser("ask", help="answer a question with the agent")
@@ -266,7 +266,7 @@ def release(settings, args) -> int:
         return 0
     r = publish(settings, report, root=args.research_build.resolve(), make_current=False)
     print(f"{'published' if r['new'] else 'already published'} {r['release_id']} -> {r['path']} (not served yet)")
-    print(f"next: python -m rag eval --release {r['release_id']} --baseline, "
+    print(f"next: python -m rag eval --release {r['release_id']} --baseline --max-cost <approved-usd>, "
           f"then python -m rag release --promote {r['release_id']}")
     return 0
 

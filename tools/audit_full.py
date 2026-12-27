@@ -1,6 +1,7 @@
 """Review a frozen P03 paired run offline. Exit 1 for a valid but blocked release."""
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -36,7 +37,7 @@ def paired(report, items, rows):
         require(group.keys() == expected.keys(), "Missing answers")
         require(run.metrics(list(group.values())) == report[name], "Metrics mismatch")
         failures[name] = [key for key, result in group.items() if not result.passed]
-        incomplete[name] = [key for key, result in group.items() if not result.ok]
+        incomplete[name] = [key for key, result in group.items() if not run.completed(result)]
     require(report["authorization"] and report["thresholds"] == run.THRESHOLDS, "Gate configuration drift")
     decision = run.decide(report["B1"], report["authorization"], report["B0"], True)
     require(decision == report["decision"], "Decision mismatch")
@@ -45,7 +46,7 @@ def paired(report, items, rows):
 
 def accounting(report, ledger, limit=40):
     usage = report["accounting"]
-    require(not report["stopped"] and not usage["stopped"] and not ledger["pending"]
+    require(not report["stopped"] and not usage["stopped"] and not ledger["pending"] and not ledger.get("stopped")
             and ledger["unresolved_usd"] == usage["unresolved_usd"] == 0, "Unsettled run")
     require(ledger["attempts"] == usage["attempts"] > 0
             and ledger["limit_usd"] == report["max_cost_usd"] == limit
@@ -53,26 +54,42 @@ def accounting(report, ledger, limit=40):
             "Spending mismatch")
 
 
-def audit(base, limit=40):
-    pin = json.loads((base / "freeze.json").read_bytes())
+def check_ledger(directory, report, limit):
+    usage = report["accounting"]
+    name = usage["ledger"]
+    require(re.fullmatch(r"usage-(?:full|[a-f0-9]{32})\.jsonl", name), "Unexpected ledger name")
+    path = directory / name
+    require(path.resolve().parent == directory.resolve(), "Ledger outside evaluation directory")
+    if "ledger_sha256" in usage or name != "usage-full.jsonl" or "freeze_sha256" in report:
+        require(usage.get("ledger_sha256") == sha256(path), "Ledger digest mismatch")
+    accounting(report, reconcile(path), limit)
+
+
+def audit(base, limit=40, release_id=None):
     settings = load_settings(environ={"RAG_BUILD_DIR": str(base.resolve()), "OPENAI_EMBEDDING_MODEL": EMBED}, dotenv={})
-    rid = pin["release"]
+    rid = release_id or json.loads((base / "freeze.json").read_bytes())["release"]
     rel = open_release(settings, rid)
     directory = run.report_dir(settings, rid)
     path = directory / "report.json"
     seal = base / "trusted" / (rid + ".evaluation")
     require(rel.lineage and seal.read_text().strip() == sha256(path), "Missing lineage or invalid seal")
     report = json.loads(path.read_bytes())
+    folder = directory / report["run"]
+    require(folder.resolve().parent == (directory / "runs").resolve(), "Unexpected run folder")
+    freeze = base / "freeze.json"
+    if "freeze_sha256" in report:
+        freeze = folder / "freeze.json"
+        require(sha256(freeze) == report["freeze_sha256"], "Run freeze mismatch")
+    pin = json.loads(freeze.read_bytes())
+    require(pin["release"] == rid, "Incorrect freeze")
     require(report["release_identity"] == identity(rel.manifest) and report["release_id"] == rid
             and rel.manifest["content_digest"] == pin["digest"]
-            and rel.manifest["snapshot_id"] == pin["snapshot"] == 4, "Wrong release")
+            and rel.manifest["snapshot_id"] == pin["snapshot"], "Wrong release")
     require(rel.manifest["models"]["embedding_model"] == EMBED, "Wrong embedding model")
     require(report["system"] == pin["system"] == run.system_fingerprint(
         settings.claude_model, settings.claude_provider, DEFAULT_EFFORT), "System drift")
-    require(report["full_golden_set"] and report["accounting"]["ledger"] == "usage-full.jsonl",
-            "Expected full metered run")
-    accounting(report, reconcile(directory / "usage-full.jsonl"), limit)
-    folder = directory / report["run"]
+    require(report["full_golden_set"], "Expected full metered run")
+    check_ledger(directory, report, limit)
     require((folder / "report.json").read_bytes() == path.read_bytes(), "Report copy mismatch")
     tools = Toolset(rel, run._NoEmbedder(settings.embedding_model))
     with duckdb.connect(str(rel.file("analysis.duckdb")), read_only=True) as db:
@@ -86,15 +103,16 @@ def audit(base, limit=40):
     return dict(release=rid, paired=report["items_run"], usd=report["spent_usd"],
                 failed_items=failed, incomplete_answers=incomplete,
                 blocked_by=[g["gate"] for g in report["decision"]["gates"] if not g["ok"]],
-                promotable=eligible)
+                promotable=eligible and not any(incomplete.values()))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--limit-usd", type=int, choices=(30, 40), default=40,
+    parser.add_argument("--release", help="Release ID for a CLI-generated evaluation")
+    parser.add_argument("--limit-usd", type=float, required=True,
                         help="Independently authorized ceiling for this run")
     args = parser.parse_args()
-    result = audit(args.workspace, args.limit_usd)
+    result = audit(args.workspace, args.limit_usd, args.release)
     print(json.dumps(result, indent=2))
     sys.exit(0 if result["promotable"] else 1)

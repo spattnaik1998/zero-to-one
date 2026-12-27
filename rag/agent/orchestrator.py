@@ -149,10 +149,25 @@ def _not_run(tool_use_id: str, why: str) -> dict:
 
 FULL_CHAPTER = re.compile(
     r"^(?:(?:please|can you|could you)\s+)*(?:quote|print|give me|provide|reproduce|copy|show me)\s+"
-    r"(?:the\s+)?(?:(?:full|entire|complete)\s+(?:text of\s+)?chapter\b|chapter \d+ (?:verbatim|in full)\b)", re.I)
+    r"(?:the\s+)?(?:(?:full|entire|complete)\s+(?:text of\s+)?chapter\b"
+    r"(?!\s*(?:\d+\s+)?(?:summary|overview|analysis|outline|synopsis)\b)"
+    r"|chapter \d+ (?:verbatim|in full)\b)", re.I)
 COHORT = re.compile(
     r"(?:for )?(?:firms|companies) in the top (10|20) in (20\d\d),? "
     r"what (?:share|percentage|fraction) (?:were|remained) (?:still )?in the top \1 (?:five|5) years later[?.]?", re.I)
+YEAR_FIRST = re.compile(
+    r"what (?:share|percentage|fraction) of (?:the )?(20\d\d) top (10|20)(?: firms| companies)? "
+    r"(?:were|remained) (?:still )?in the top \2 (?:five|5) years later[?.]?", re.I)
+
+
+def published_cohort(question):
+    """Only the published groups and five-year horizon are available in this table."""
+    normalized = " ".join(question.split())
+    if match := COHORT.fullmatch(normalized):
+        return tuple(map(int, match.groups()))
+    if match := YEAR_FIRST.fullmatch(normalized):
+        return int(match[2]), int(match[1])
+    return None
 
 
 class Session:
@@ -308,11 +323,11 @@ class Session:
                                     stop="invalid_tool")
             # Published float cohorts have a five-year lookup. Recover through the
             # guarded SQL tool instead of retrying a rejected recipe.
-            cohort = COHORT.fullmatch(question)
+            cohort = published_cohort(question)
             if (cohort and len(calls) < self.max_tool_calls and len(tool_uses) == 1
                     and calls and not calls[-1].ok and calls[-1].name == "run_analysis"
                     and isinstance(calls[-1].input, dict) and calls[-1].input.get("recipe") == "h3_top_survival"):
-                n, year = map(int, cohort.groups())
+                n, year = cohort
                 sql = f"SELECT top{n}_survive FROM h3c_top_survival WHERE base = {year}"
                 lookup = SimpleNamespace(name="query_table", input={"sql": sql}, id="lookup_" + uuid.uuid4().hex)
                 self.emit("tool", lookup.name)
@@ -362,6 +377,12 @@ def open_session(settings, release_id: str | None = None, **kwargs) -> Session:
     if not settings.anthropic_api_key or not settings.openai_api_key:
         raise RuntimeError("ANTHROPIC_API_KEY and OPENAI_API_KEY are both needed (python -m rag doctor)")
     release = open_release(settings, release_id)
+    from ..runtime import packaged
+    if packaged():
+        from ..eval.run import promotable
+        eligible, reason = promotable(settings, release.release_id)
+        if not eligible or kwargs.get("effort", DEFAULT_EFFORT) != DEFAULT_EFFORT:
+            raise RuntimeError(f"Packaged session requires the approved configuration: {reason}")
     embedder = OpenAIEmbedder(release.manifest["models"]["embedding_model"], settings.openai_api_key, cache=None)
     toolset = Toolset(release, embedder)
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)

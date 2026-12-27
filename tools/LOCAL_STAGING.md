@@ -107,10 +107,11 @@ evaluation override to enroll a pilot.
 ## Reviewing the full P03 run offline
 
 From the repository root in the evaluated Python environment, run
-`python -I tools/audit_full.py build/p03full`. Use the private workspace with
+`python -I tools/audit_full.py build/p03full --limit-usd 40`. Use the private workspace with
 the original freeze.json, release, trusted seals and eval directory. This
-review expects snapshot 4 and usage-full.jsonl. The original run defaults
-to $40. For the separately authorized $30 run use
+review supports the historical snapshot 4 and usage-full.jsonl. For a new CLI
+run pass `--release <id>` and the approved `--limit-usd` to select its sealed
+run freeze and uniquely named ledger. For the separately authorized $30 run use
 `python -I tools/audit_full.py build/p03final --limit-usd 30`. Supply the
 approved ceiling independently of the recorded usage.
 It reads no API credentials and makes no provider calls.
@@ -133,3 +134,25 @@ Use a new smoke output directory for each attempt. This checks CURRENT,
 the real promotion gate and the authenticated loopback application with
 synthetic users and scripted provider responses. It does not deploy to a
 client, enable pilot access or make additional paid requests.
+
+### Transporting evaluated releases
+
+Run `python -I tools/source_readiness.py BUILD RID` on the SQL builder.
+Use the build directory and release ID from the audit. A nonzero exit blocks
+clearance. Resolve unknown owners and retrieval times with source stewards.
+Import timestamps cannot establish retrieval dates.
+
+After a passing metered evaluation on the current code and clearance, run
+`python -I tools/package_runtime.py pack BUILD RID ARCHIVE --evaluated --limit-usd USD`.
+Supply the independently approved ceiling for that run. Keep the reported
+SHA-256 digest in a trusted channel separate from the archive. Protect the
+archive as private evidence. Without `--evaluated` the archive is for recovery.
+
+On the SQL-free host use the same Python patch version and locked runtime
+dependencies. Run `python -I tools/package_runtime.py restore ARCHIVE SHA256 TARGET`
+with the trusted digest and a new directory. Protect the restored trust files
+against application writes. Restore does not activate a release. Verify the
+release and evaluation before activation. Changes to runtime files, dependencies,
+model settings or expired source clearance require renewed verification.
+Earlier reports lacking a runtime digest require a fresh evaluation.
+Client approval remains separate.

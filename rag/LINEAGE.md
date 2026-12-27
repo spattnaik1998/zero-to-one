@@ -32,7 +32,8 @@ Capture verifies raw asset hashes and replays the panel exports against the appr
 Ingestion, retrieval checks and full evaluation can incur external API charges. Estimate costs and confirm data-sharing permissions and available budget first. Evaluate a qualifying candidate with the full baseline and use the promotion command only after review.
 
 ```powershell
-python -m rag eval --release <release-id> --baseline
+python -m rag eval --release <release-id> --baseline --max-cost <approved-usd>
+python -I tools/audit_full.py build --release <release-id> --limit-usd <approved-usd>
 python -m rag release --promote <release-id>
 ```
 

@@ -117,6 +117,9 @@ class Chat:
             return
         try:
             release = open_release(self.settings, session.release_id)
+            from ..runtime import packaged
+            if packaged() and self.open_base is open_session and not self._promotable(session.release_id):
+                raise ValueError("Packaged approval unavailable")
             if release.manifest["content_digest"] != session.toolset.release.manifest["content_digest"]:
                 raise ValueError("Changed release")
         except (ValueError, OSError, KeyError):

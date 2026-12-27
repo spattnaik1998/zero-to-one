@@ -173,3 +173,41 @@ def test_restart_reopens_original_release_and_checks_owner(toolset, tmp_path):
             chat.resume("ana", row["record_id"])
     finally:
         chat.close()
+
+
+def test_evaluated_package_requires_both_checks(private_release, tmp_path, monkeypatch):
+    import zipfile
+    from rag import runtime
+    from tools import audit_full, package_runtime, source_readiness
+
+    settings, rel = private_release
+    rid = rel.release_id
+    archive = tmp_path / "portable.zip"
+    directory = run.report_dir(settings, rid)
+    directory.mkdir(parents=True)
+    path = directory / "report.json"
+    # Exercise transport only. An artificial fixture is never published or activated.
+    report = dict(runtime_digest="fixture", system=dict(model="m", provider="p", effort="medium"),
+                  accounting=dict(attempts=1))
+    path.write_text(json.dumps(report))
+    (tmp_path / "trusted" / (rid + ".evaluation")).write_text(release.sha256(path))
+    monkeypatch.setattr(runtime, "fingerprint", lambda: "fixture")
+    monkeypatch.setattr(audit_full, "audit", lambda *_: {"promotable": False})
+    with pytest.raises(ValueError, match="audited"):
+        package_runtime.pack(tmp_path, rid, archive, evaluated=True, limit=30)
+    monkeypatch.setattr(audit_full, "audit", lambda *_: {"promotable": True})
+    monkeypatch.setattr(source_readiness, "inspect_release", lambda _: {"ready": False})
+    with pytest.raises(ValueError, match="clearance"):
+        package_runtime.pack(tmp_path, rid, archive, evaluated=True, limit=30)
+    assert not archive.exists()
+    monkeypatch.setattr(source_readiness, "inspect_release", lambda _: dict(
+        ready=True, snapshot=4, selections=1, valid_until_utc="2099-01-01T00:00:00+00:00"))
+    digest = package_runtime.pack(tmp_path, rid, archive, evaluated=True, limit=30)
+    with zipfile.ZipFile(archive) as bundle:
+        assert not any(name.endswith(("CURRENT", "answers.jsonl", ".env")) for name in bundle.namelist())
+    target = tmp_path / "restored"
+    package_runtime.restore(archive, digest, target)
+    config = replace(settings, build_dir=target / "build", claude_model="m", claude_provider="p")
+    restored = release.open_release(config, rid)
+    evidence = run.report_dir(config, rid) / "report.json"
+    runtime.verify(config, restored, json.loads(evidence.read_bytes()), evidence, "medium")

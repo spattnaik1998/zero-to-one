@@ -225,6 +225,9 @@ def run(settings, users: list[str], port: int) -> int:
     try:
         auth = Auth(users)
         status = chat.status()                                # fail now, not on the first question
+        from ..runtime import packaged
+        if packaged() and not status["evaluated"]:
+            raise RuntimeError("Packaged chat requires a valid evaluation")
     except ChatError as e:
         print(f"cannot start: {e.message}")
         chat.close()

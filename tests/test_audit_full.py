@@ -11,7 +11,7 @@ def evidence():
     report = dict(items_run=len(items), authorization=[dict(refused=True)], thresholds=run.THRESHOLDS)
     rows = []
     for name in ("B1", "B0"):
-        results = [run.Result(**i, system=name, ok=True) for i in items]
+        results = [run.Result(**i, system=name, ok=True, answer="A complete but incorrect answer.") for i in items]
         report[name] = run.metrics(results)
         rows.extend(vars(r) for r in results)
     report["decision"] = run.decide(report["B1"], report["authorization"], report["B0"], True)

@@ -1,6 +1,7 @@
 """Build a private Windows staging archive or restore one against a trusted digest."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import stat
 import sys
@@ -14,20 +15,36 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def pack(build, rid, archive):
+def pack(build, rid, archive, *, evaluated=False, limit=None):
     sys.path.insert(0, str(ROOT))
     from rag.config import load_settings
     from rag.release import open_release
+    from rag import runtime
+    from rag.eval.meter import EMBED
 
-    settings = load_settings(environ={"RAG_BUILD_DIR": str(build.resolve())}, dotenv={})
+    settings = load_settings(environ={"RAG_BUILD_DIR": str(build.resolve()), "OPENAI_EMBEDDING_MODEL": EMBED}, dotenv={})
     rel = open_release(settings, rid)
     if not rel.lineage:
         raise ValueError("A verified snapshot release is required")
-    paths = [ROOT / "thiel_common.py", ROOT / "requirements/runtime-win-py311.lock"]
-    paths.extend(ROOT / "research_analysis" / name for name in ("__init__.py", "statistics.py", "transforms.py"))
-    paths.extend((ROOT / "rag").rglob("*.py"))
-    paths.extend(ROOT / "rag/serve/static" / name for name in ("app.css", "app.js", "index.html", "markdown.js"))
+    paths = runtime.files(ROOT)
+    if evaluated:
+        from tools.audit_full import audit
+        from tools.source_readiness import inspect_release
+        if limit is None or not audit(build, limit, rid)["promotable"]:
+            raise ValueError("Passing audited evaluation and explicit limit required")
+        source = build / "eval" / rid / "report.json"
+        raw = source.read_bytes()
+        report = json.loads(raw)
+        seal = (build / "trusted" / (rid + ".evaluation")).read_text().strip()
+        if hashlib.sha256(raw).hexdigest() != seal or report["runtime_digest"] != runtime.fingerprint():
+            raise ValueError("Evaluation or runtime changed before packaging")
+        proof = runtime.binding(rel, report, seal, inspect_release(rel))
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as bundle:
+        if evaluated:
+            bundle.writestr("RUNTIME", rid)
+            bundle.writestr(f"build/eval/{rid}/report.json", raw)
+            bundle.writestr(f"build/trusted/{rid}.evaluation", seal)
+            bundle.writestr(f"build/trusted/{rid}.runtime", json.dumps(proof))
         for path in sorted(paths):
             bundle.write(path, path.relative_to(ROOT))
         for path in sorted(rel.path.rglob("*")):
@@ -63,12 +80,14 @@ if __name__ == "__main__":
     create.add_argument("build", type=Path)
     create.add_argument("rid")
     create.add_argument("archive", type=Path)
+    create.add_argument("--evaluated", action="store_true")
+    create.add_argument("--limit-usd", type=float)
     install = commands.add_parser("restore")
     install.add_argument("archive", type=Path)
     install.add_argument("expected")
     install.add_argument("target", type=Path)
     args = parser.parse_args()
     if args.command == "pack":
-        print(pack(args.build, args.rid, args.archive))
+        print(pack(args.build, args.rid, args.archive, evaluated=args.evaluated, limit=args.limit_usd))
     else:
         restore(args.archive, args.expected, args.target)

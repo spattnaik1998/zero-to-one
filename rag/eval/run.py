@@ -352,6 +352,12 @@ def _rate(hits: int, total: int) -> float | None:
     return round(hits / total, 4) if total else None
 
 
+def completed(row: Result) -> bool:
+    return (row.error is None and row.ok is True and isinstance(row.answer, str)
+            and bool(row.answer.strip()) and not row.revision_error
+            and all(c["ok"] is True for c in row.checks if c["check"] == "answer completed"))
+
+
 def metrics(results: list[Result]) -> dict:
     done = [r for r in results if r.error is None]
 
@@ -375,9 +381,10 @@ def metrics(results: list[Result]) -> dict:
     verdict_acc, verdict_n = checks("states H")
     untested_acc, untested_n = checks("calls ")
     return {
-        "items": len(results), "answered": len(done), "errors": [f"{r.id}: {r.error}" for r in results if r.error],
-        "passed_items": sum(r.passed for r in done),
-        "by_category": {c: {"passed": sum(r.passed for r in done if r.category == c),
+        "items": len(results), "answered": sum(completed(r) for r in done),
+        "errors": [f"{r.id}: {r.error}" for r in results if r.error],
+        "passed_items": sum(r.passed and completed(r) for r in done),
+        "by_category": {c: {"passed": sum(r.passed and completed(r) for r in done if r.category == c),
                             "of": sum(r.category == c for r in results)} for c in golden.COUNTS},
         "numbers_supported": _rate(n_supported, n_checked), "numbers_checked": n_checked,
         "verdict_accuracy": verdict_acc, "verdict_checks": verdict_n,
@@ -404,7 +411,7 @@ def metrics(results: list[Result]) -> dict:
 
 
 def _all_answered(m: dict) -> bool:
-    return not m["errors"] and not m.get("revisions_failed") and m["answered"] == m["items"]
+    return not m["errors"] and not m.get("revisions_failed") and m["answered"] == m["items"] > 0
 
 
 def decide(b1: dict, authz: list[dict], b0: dict | None, full: bool) -> dict:
@@ -459,6 +466,10 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         con.close()
     full_digest = golden.golden_digest(resolved)
     full = len(chosen) == len(resolved) and items is golden.ITEMS
+    runtime_digest = None
+    if full and meter is not None and baseline and getattr(toolset.release, "lineage", None):
+        from ..runtime import fingerprint
+        runtime_digest = fingerprint()
     budget = Budget(max_cost, meter)
     started = datetime.now(timezone.utc)
     system = system_fingerprint(base_session.model, base_session.provider, base_session.effort)
@@ -479,10 +490,12 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         "spent_usd": round(budget.spent, 2), "max_cost_usd": max_cost, "stopped": budget.aborted,
         "B1": m1, "B0": m0, "authorization": authz,
         "decision": decide(m1, authz, m0, full),
-        "thresholds": THRESHOLDS,
+        "thresholds": THRESHOLDS, "runtime_digest": runtime_digest,
     }
     if meter is not None:
         usage = meter.summary()
+        from ..sources import sha256
+        usage["ledger_sha256"] = sha256(meter.path)
         from .meter import reconcile
         recorded = reconcile(meter.path)
         if any(usage[k] != recorded[k] for k in ("attempts", "spent_usd", "unresolved_usd")):
@@ -498,6 +511,12 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         run_dir = out_dir / "runs" / f"{started:%Y%m%dT%H%M%S}-{kind}-{uuid.uuid4().hex[:6]}"
         run_dir.mkdir(parents=True)
         report["run"] = run_dir.relative_to(out_dir).as_posix()
+        if meter is not None:
+            manifest = toolset.release.manifest
+            pin = dict(release=report["release_id"], digest=manifest.get("content_digest"),
+                       snapshot=manifest.get("snapshot_id"), questions=full_digest, system=system)
+            (run_dir / "freeze.json").write_text(json.dumps(pin, indent=2), encoding="utf-8")
+            report["freeze_sha256"] = sha256(run_dir / "freeze.json")
         text = json.dumps(report, indent=2, ensure_ascii=False)
         (run_dir / "report.json").write_text(text, encoding="utf-8")
         with open(run_dir / "answers.jsonl", "w", encoding="utf-8", newline="\n") as f:
@@ -576,13 +595,19 @@ def _promotable(settings, release_id: str) -> tuple[bool, str]:
         failed = ", ".join(g["gate"] for g in report["decision"]["gates"] if not g["ok"])
         return False, f"the evaluation of {release_id} failed: {failed}"
     from ..agent.orchestrator import DEFAULT_EFFORT
-    now = system_fingerprint(settings.claude_model, settings.claude_provider, DEFAULT_EFFORT)
-    changed = [k for k, v in now.items() if (report.get("system") or {}).get(k) != v]
-    if changed:
-        return False, f"the {', '.join(changed)} changed since the evaluation; run it again"
+    from .. import runtime
+    if not runtime.packaged():
+        now = system_fingerprint(settings.claude_model, settings.claude_provider, DEFAULT_EFFORT)
+        changed = [k for k, v in now.items() if (report.get("system") or {}).get(k) != v]
+        if changed:
+            return False, f"the {', '.join(changed)} changed since the evaluation; run it again"
     from ..release import open_release
     from ..tools.toolset import Toolset
     release = open_release(settings, release_id)
+    if runtime.packaged():
+        if not release.lineage:
+            return False, "Packaged release requires verified lineage"
+        runtime.verify(settings, release, report, f, DEFAULT_EFFORT)
     if release.lineage:
         from ..sources import sha256
         validate_evaluation(report, release, settings.embedding_model)

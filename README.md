@@ -78,7 +78,8 @@ python -m rag doctor      # checks keys, models, sources and analysis outputs
 python tools/capture_lineage.py "$WORK"
 python -m rag ingest --research-build "$WORK"
 python -m rag release --research-build "$WORK"    # immutable candidate only
-python -m rag eval --release <id> --baseline   # 150-question golden set; must pass before the release is served
+python -m rag eval --release <id> --baseline --max-cost <approved-usd>
+python -I tools/audit_full.py build --release <id> --limit-usd <approved-usd>
 python -m rag release --promote <id>
 python -m rag ask "How many of the 2014 top-20 firms were still top 20 in 2025?"
 python -m rag serve --user you   # web chat on this computer; open the sign-in link it prints

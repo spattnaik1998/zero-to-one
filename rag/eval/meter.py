@@ -53,27 +53,49 @@ def charge(response, embedding):
 def reconcile(path: Path):
     """Recover cost and outstanding holds even if the process never wrote a report."""
     pending = {}
-    spent = attempts = 0
+    uncertain = set()
+    spent = held = peak = attempts = 0
+    stopped = False
     with path.open(encoding="ascii") as stream:
         first = json.loads(stream.readline())
-        if first["event"] != "start":
+        if first["event"] != "start" or first["request"] != 0 or first["provider"] is not None:
             raise ValueError("Missing allowance")
         limit = tokens(first["nano_usd"])
+        if not limit:
+            raise ValueError("Empty allowance")
         for line in stream:
             row = json.loads(line)
-            event, number, amount = row["event"], row["request"], tokens(row["nano_usd"])
-            if event == "reserve" and number == attempts + 1:
+            event, number, amount = row["event"], tokens(row["request"]), tokens(row["nano_usd"])
+            provider = row["provider"]
+            if provider not in ("anthropic", "openai"):
+                raise ValueError("Unknown provider")
+            if event == "reserve" and number == attempts + 1 and not stopped and amount:
                 attempts += 1
-                pending[number] = amount
-            elif event in ("settled", "rejected") and number in pending:
-                pending.pop(number)
+                pending[number] = provider, amount
+                held += amount
+                peak = max(peak, spent + held)
+                if peak > limit:
+                    raise ValueError("Outstanding reservations exceeded allowance")
+            elif event == "denied" and not stopped and not pending and number == 0 and spent + amount > limit:
+                stopped = True
+            elif number in pending and number not in uncertain:
+                owner, bound = pending[number]
+                if provider != owner or amount > bound:
+                    raise ValueError("Provider or reservation mismatch")
+                if event == "unresolved" and amount == bound:
+                    uncertain.add(number)
+                    stopped = True
+                    continue
+                if event != "settled" and not (event == "rejected" and amount == 0):
+                    raise ValueError("Invalid settlement")
+                del pending[number]
+                held -= bound
                 spent += amount
-            elif event == "unresolved" and number in pending:
-                continue
-            elif event != "denied":
+            else:
                 raise ValueError("Inconsistent request ledger")
     return dict(limit_usd=limit / UNIT, attempts=attempts, spent_usd=spent / UNIT,
-                unresolved_usd=sum(pending.values()) / UNIT, pending=list(pending))
+                unresolved_usd=held / UNIT, pending=list(pending), peak_usd=peak / UNIT,
+                stopped=stopped)
 
 
 class Meter:
