@@ -1,5 +1,7 @@
 # Research release lineage
 
+For a concrete example, [replay the H3 cohort answer](../ARCHITECTURE.md#5-replay-the-h3-answer) from published ranks, then optionally check the private audit and SQL snapshot.
+
 ## Inspect an answer
 
 Use the project environment at the repository root. The inspector verifies the release, audit chain and recorded release identity. It returns the cited evidence IDs, artifact hashes, producing modules and the selected input revisions. It does not open a SQL connection.
