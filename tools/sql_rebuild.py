@@ -136,6 +136,9 @@ def kernel_worker(job):
 
 
 def build(snapshot, kernels=False):
+    if Path(sys.prefix).resolve().is_relative_to(ROOT / "build"):
+        raise ValueError("SQL rebuild blocks reads from other build directories. "
+                         "Install the builder in .builder or outside this checkout.")
     (ROOT/"build").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="sql-rebuild-",dir=ROOT/"build"))
     shutil.copytree(ROOT/"research_analysis", work/"research_analysis", ignore=shutil.ignore_patterns("__pycache__"))

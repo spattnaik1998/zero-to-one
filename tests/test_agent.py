@@ -182,12 +182,20 @@ def _valid_history(messages):
     return True
 
 
-def test_an_unexpected_tool_failure_becomes_an_error_result(toolset, monkeypatch):
+def test_no_recipe_advertised_without_panels(toolset, monkeypatch, tmp_path):
+    for panels in (None, tmp_path):
+        monkeypatch.setattr(toolset, "panels_dir", panels)
+        s = session(toolset, FakeClaude())
+        assert ("run_analysis" in {t["name"] for t in s.tools}) == (panels is not None)
+        assert ("run_analysis" in s.system) == (panels is not None)
+
+
+def test_an_unexpected_tool_failure_becomes_an_error_result(toolset, monkeypatch, caplog):
     real_call = toolset.call
 
     def flaky(name, inp):
         if name == "search_notes":
-            raise RuntimeError("OpenAI rate limit")
+            raise RuntimeError("OpenAI rate limit sk-private-example")
         return real_call(name, inp)
     monkeypatch.setattr(toolset, "call", flaky)
     client = FakeClaude(response(tool_use("a", "search_notes", {"query": "x"}), stop="tool_use"),
@@ -196,6 +204,7 @@ def test_an_unexpected_tool_failure_becomes_an_error_result(toolset, monkeypatch
     a = s.ask("q")
     err = client.requests[1]["messages"][2]["content"][0]
     assert err["is_error"] and "internal reason" in err["content"] and "rate limit" not in err["content"]
+    assert "sk-private-example" not in caplog.text
     assert a.ok and a.tool_calls[0].error == "internal error: RuntimeError" and _valid_history(s.messages)
 
 

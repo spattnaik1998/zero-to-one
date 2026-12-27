@@ -1,8 +1,8 @@
 """Answer verifier: the answer contract, checked in code before an answer is shown (spec 6.4).
 
 Deterministic rules, not a second model: the same answer always gets the same result, the
-check costs nothing, and it cannot be argued with. Every rule compares the answer with the
-tool results in the session so far (a follow-up may rely on earlier results).
+check costs nothing, and it cannot be argued with. Earlier turns provide citation context. Numeric evidence must
+come from this question, including its first attempt if a revision was requested.
 
   numbers    every number in the answer is supported by a tool result or the question, at its
              written precision. A number written with a unit word (thousand, million, bn, ...) is
@@ -387,28 +387,30 @@ def gives_advice(text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------- the rules
-def verify(answer, toolset, prior_calls=(), question: str | None = None) -> Verification:
-    """Check one answer. `prior_calls`: tool calls whose results were already in the session's
-    history (earlier questions, or the first attempt of a revision); `question`: the user's question."""
+def verify(answer, toolset, prior_calls=(), question: str | None = None, *, history=()) -> Verification:
+    """Check one answer. prior_calls belong to this question (revision or baseline).
+    history belongs to earlier questions and cannot substantiate new numbers."""
     v = Verification()
     if not answer.ok:
         v.add("incomplete", f"the answer did not complete (stop reason {answer.stop_reason})")
         return v
     text = answer.text
-    calls = list(prior_calls) + list(answer.tool_calls)
+    current = list(prior_calls) + list(answer.tool_calls)
+    calls = list(history) + current
     question = question or answer.question
     evidence = Evidence.from_calls(calls, question)
+    numeric = Evidence.from_calls(current, question) if history else evidence
     claims = toolset.claims
     verdicts = sorted({c["verdict"] for c in claims.values() if c["verdict"]})
 
     # numbers
     for n in _checked_numbers(text):
         v.numbers_checked += 1
-        if evidence.supports(n):
+        if numeric.supports(n):
             v.numbers_supported += 1
         else:
             context = text[max(0, n.start - 50): n.start + len(n.literal) + 20].replace("\n", " ")
-            v.add("numbers", f"{n.literal!r} is not supported by any tool result: ...{context}...")
+            v.add("numbers", f"{n.literal!r} is not supported by a tool result for this question: ...{context}...")
 
     # verdicts
     lowered_evidence = evidence.text.lower()
@@ -571,7 +573,7 @@ def ask_checked(session, question: str) -> CheckedAnswer:
     before = list(session.calls_history)                # results already in the history
     first = session.ask(question)
     session.emit("checking")
-    v1 = verify(first, session.toolset, prior_calls=before)
+    v1 = verify(first, session.toolset, history=before)
     if v1.passed or not first.ok:
         return CheckedAnswer(first, v1, v1, revised=False)
     session.emit("revising")
@@ -581,5 +583,5 @@ def ask_checked(session, question: str) -> CheckedAnswer:
         log.warning("revision failed: %s", type(e).__name__)
         return CheckedAnswer(first, v1, v1, revised=False, revision_error=type(e).__name__)
     session.emit("checking")
-    v2 = verify(second, session.toolset, prior_calls=before + list(first.tool_calls), question=first.question)
+    v2 = verify(second, session.toolset, prior_calls=first.tool_calls, question=first.question, history=before)
     return CheckedAnswer(second, v2, v1, revised=True, first_answer=first)

@@ -22,9 +22,14 @@ DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 _LINE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
 
+def packaged(root: Path = ROOT) -> bool:
+    """Share one boundary for credential discovery and runtime approval."""
+    return (root / "RUNTIME").exists() or not (root / "research_data").is_dir()
+
+
 def find_dotenv(start: Path = ROOT) -> Path | None:
     """Return the nearest `.env` at or above `start`, or None."""
-    if start == ROOT and ((ROOT / "RUNTIME").exists() or not (ROOT / "research_data").is_dir()):
+    if start == ROOT and packaged(start):
         return None
     for d in [start, *start.parents]:
         f = d / ".env"

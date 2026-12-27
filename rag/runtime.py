@@ -6,7 +6,7 @@ import os
 import platform
 from pathlib import Path
 
-from .config import ROOT
+from .config import ROOT, packaged
 from .lineage import digest, identity
 from .sources import sha256
 
@@ -36,10 +36,6 @@ def fingerprint(root=ROOT):
         raise ValueError("Empty runtime lock")
     return digest(dict(python=platform.python_version(), packages=versions,
                        files={p.relative_to(root).as_posix(): sha256(p) for p in files(root)}))
-
-
-def packaged(root=ROOT):
-    return (root / "RUNTIME").exists() or not (root / "research_data").is_dir()
 
 
 def check_environment(settings, environ=None, root=ROOT):

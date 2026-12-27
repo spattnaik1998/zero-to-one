@@ -8,7 +8,7 @@
     python -m rag release [--check | --list | --promote ID | --pin ID] [--allow-dirty] [--skip-eval]
                                     gate a build and publish it as a release (not yet served);
                                     --promote serves a release whose evaluation passed; --pin rolls back
-    python -m rag eval [--release ID] [--baseline] [--limit N] [--category C] [--workers N] [--max-cost USD]
+    python -m rag eval [--release ID] [--baseline] [--limit N] [--category C] [--workers N] --max-cost USD
                                     run the golden set (B1 agent, B0 baseline) and write build/eval/<id>/
     python -m rag ask "question" [--json] [--release ID] [--effort low|medium|high|xhigh|max]
                                     answer a question with the agent on the CURRENT release;

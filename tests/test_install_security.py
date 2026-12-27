@@ -9,6 +9,15 @@ from tools.install_locked import FILES, pins, policy
 from tools.package_runtime import digest, restore
 
 
+def test_builder_inside_artifact_tree_is_rejected_before_rebuild(tmp_path, monkeypatch):
+    from tools import sql_rebuild
+    monkeypatch.setattr(sql_rebuild, "ROOT", tmp_path)
+    monkeypatch.setattr(sql_rebuild.sys, "prefix", str(tmp_path / "build" / "env"))
+    with pytest.raises(ValueError, match="Install the builder"):
+        sql_rebuild.build(4)
+    assert not (tmp_path / "build").exists()
+
+
 def test_reviewed_locks():
     locks = policy()
     assert {"anthropic", "openai", "duckdb"} <= locks["runtime"].keys()

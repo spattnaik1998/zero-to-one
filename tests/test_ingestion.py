@@ -276,4 +276,3 @@ def test_economic_revision_and_reader_permissions(catalog,tmp_path,monkeypatch):
         latest.series("unavailable")
     with pytest.raises(LookupError,match="No economic data"):
         economic_reader.EconomicReader(second+1)
-

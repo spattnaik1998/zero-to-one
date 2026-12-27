@@ -262,6 +262,13 @@ def test_a_follow_up_may_rely_on_earlier_questions_tool_results(toolset):
     assert follow.verification.passed and not follow.revised and len(s.calls_history) == 1
 
 
+def test_prior_question_cannot_support_new_numbers(toolset, query):
+    c, sid = query
+    a = answer([("Airlines made 5.4%.", [sid])], [])
+    assert errors(verify(a, toolset, history=[c]), "numbers")
+    assert verify(a, toolset, prior_calls=[c]).passed
+
+
 def test_calls_history_rolls_back_with_the_messages(toolset):
     class Boom(Exception):
         pass

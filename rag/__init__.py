@@ -10,5 +10,6 @@ Package layout follows the three bands of the architecture:
   rag.serve   the web chat and its API (band C)
   rag.eval    golden set, B0 baseline, authorization checks and the evaluation gate for promotion
 Shared: rag.config (settings), rag.release (gate, publish, promote), rag.retrieval (hybrid search),
+rag.lineage (snapshot and evidence identity), rag.runtime (packaged approval),
 rag.units (column units from name suffixes), rag.sources (source files and manifest).
 """

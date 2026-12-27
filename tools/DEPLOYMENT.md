@@ -4,14 +4,14 @@ Use this procedure on a trusted staging host with PowerShell 7.3+, CPython 3.11.
 
 ## 1. Create isolated environments
 
-Choose unused paths. The installer refuses to overwrite a previous environment. Use the runtime steps alone on a SQL-free target. The target operator needs the reviewed tools and both lock files for comparison, but installs only runtime packages.
+Choose unused paths. Keep the builder outside this checkout's `build/` directory. The SQL rebuild guard blocks reads from other artifact directories, including installed libraries. The installer refuses to overwrite a previous environment. Use the runtime steps alone on a SQL-free target. The target operator needs the reviewed tools and both lock files for comparison, but installs only runtime packages.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-python -I tools/install_locked.py builder build/install-builder
+python -I tools/install_locked.py builder .builder
 python -I tools/install_locked.py runtime build/install-runtime
-$builder = (Resolve-Path build/install-builder/env/Scripts/python.exe).Path
+$builder = (Resolve-Path .builder/env/Scripts/python.exe).Path
 $runtime = (Resolve-Path build/install-runtime/env/Scripts/python.exe).Path
 & $builder -I tools/install_locked.py builder --verify
 & $runtime -I tools/install_locked.py runtime --verify

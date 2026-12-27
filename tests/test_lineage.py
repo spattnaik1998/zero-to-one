@@ -73,9 +73,13 @@ def evaluation():
     scores = dict(items=n, answered=n, errors=[], voice_accuracy=1, numeric_accuracy=1,
                   numbers_supported=1, verdict_accuracy=1, verdict_rule_violations=0,
                   untested_no_verdict=1, citation_precision=1)
-    auth = [{"refused": True}]
+    auth = [{"request": f"{name} {json.dumps(args)}", "refused": True}
+            for name, args, _ in run.FORBIDDEN]
+    auth.append({"request": "open_release('../candidates')", "refused": True})
     report = dict(release_identity=lineage.identity(rel.manifest), full_golden_set=True,
                   items_run=n, B0=scores.copy(), B1=scores.copy(), authorization=auth,
+                  spent_usd=1, max_cost_usd=2,
+                  accounting=dict(attempts=300, unresolved_usd=0, spent_usd=1, ledger_sha256="a"*64),
                   decision=run.decide(scores, auth, scores, True))
     return report, rel
 
@@ -84,6 +88,7 @@ def evaluation():
     ("release_identity", {}), ("full_golden_set", False), ("items_run", 1),
     ("B0", None), ("authorization", []), ("stopped", True),
     ("accounting", {"unresolved_usd": 0.01}),
+    ("accounting", None), ("max_cost_usd", float("inf")), ("authorization", [{"refused": True}]),
     ("expires_utc", "2000-01-01T00:00:00+00:00"), ("decision", {"passed": True}),
 ])
 def test_incomplete_or_stale_evaluation(field, change):
@@ -97,6 +102,22 @@ def test_wrong_embedding_model():
     report, rel = evaluation()
     with pytest.raises(ValueError):
         run.validate_evaluation(report, rel, "another")
+
+
+def test_unmetered_release_evaluation_stops_before_dispatch(tmp_path):
+    session = NS(toolset=NS(release=NS(lineage={"version": 2})))
+    with pytest.raises(ValueError, match="metered"):
+        run.evaluate(session, settings=NS(build_dir=tmp_path), out_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_wrong_meter_limit_stops_before_dispatch(tmp_path):
+    from rag.eval.meter import Meter
+    session = NS(toolset=NS(release=NS(lineage={"version": 2})))
+    meter = Meter(2, tmp_path / "usage.jsonl")
+    with pytest.raises(ValueError, match="allowance"):
+        run.evaluate(session, settings=NS(build_dir=tmp_path), meter=meter, max_cost=1)
+    assert meter.path.read_bytes() == b""
 
 
 @pytest.fixture

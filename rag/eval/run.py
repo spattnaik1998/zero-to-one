@@ -1,6 +1,6 @@
 """Run the golden set on a release, score it, and decide whether the release may be served (spec 10).
 
-    python -m rag eval [--release ID] [--baseline] [--limit N] [--category C ...] [--workers N] [--max-cost USD]
+    python -m rag eval [--release ID] [--baseline] [--limit N] [--category C ...] [--workers N] --max-cost USD
 
 B1 is the agent: each question in a fresh session, through the answer verifier (`ask_checked`).
 B0 is the baseline the spec asks B1 to beat: the notes, the notebook prose, the claims, the chapter
@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import statistics
 import threading
 import time
@@ -452,6 +453,12 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
              categories: tuple[str, ...] = (), workers: int = 4, max_cost: float = 40.0,
              out_dir: Path | None = None, settings=None, items=golden.ITEMS, meter=None) -> dict:
     toolset = base_session.toolset
+    if getattr(toolset.release, "lineage", None) and settings is not None and meter is None:
+        raise ValueError("A metered run is required for release evaluation")
+    if meter is not None:
+        from .meter import UNIT
+        if meter.limit / UNIT != max_cost:
+            raise ValueError("Meter allowance differs from evaluation budget")
     con = duckdb.connect(str(toolset.release.file("analysis.duckdb")), read_only=True)
     try:
         resolved = golden.resolve(con, toolset.claims, toolset.chapters, items)
@@ -498,7 +505,8 @@ def evaluate(base_session, *, baseline: Baseline | None = None, limit: int | Non
         usage["ledger_sha256"] = sha256(meter.path)
         from .meter import reconcile
         recorded = reconcile(meter.path)
-        if any(usage[k] != recorded[k] for k in ("attempts", "spent_usd", "unresolved_usd")):
+        if (recorded["limit_usd"] != max_cost or
+                any(usage[k] != recorded[k] for k in ("attempts", "spent_usd", "unresolved_usd"))):
             raise ValueError("Request ledger and run disagree")
         report["accounting"] = usage
         report["spent_usd"] = usage["spent_usd"]
@@ -557,17 +565,23 @@ def validate_evaluation(report, release, embedding_model):
         raise ValueError("Evaluation belongs to different release evidence")
     if embedding_model != release.manifest["models"]["embedding_model"] or str(embedding_model).startswith("offline-"):
         raise ValueError("Embedding configuration mismatch or offline validation only")
-    if "accounting" in report:
-        usage = report["accounting"]
-        if (usage.get("stopped") or usage.get("unresolved_usd") != 0
-                or usage.get("spent_usd") != report.get("spent_usd")
-                or not 0 <= report["spent_usd"] <= report["max_cost_usd"]):
-            raise ValueError("Evaluation accounting incomplete")
+    usage = report.get("accounting")
+    limit = report.get("max_cost_usd", 0)
+    if (not usage or usage.get("stopped") or usage.get("unresolved_usd") != 0
+            or usage.get("attempts", 0) <= 0 or not usage.get("ledger_sha256")
+            or not math.isfinite(limit) or limit <= 0
+            or usage.get("spent_usd") != report.get("spent_usd")
+            or not 0 <= report.get("spent_usd", -1) <= limit):
+        raise ValueError("Evaluation accounting incomplete")
     if report.get("stopped") or not report.get("full_golden_set") or not report.get("B0") or not report.get("B1"):
         raise ValueError("Incomplete evaluation")
     if report.get("expires_utc") and datetime.fromisoformat(report["expires_utc"]) <= datetime.now(timezone.utc):
         raise ValueError("Expired evaluation")
-    if not report["authorization"] or report["items_run"] != len(golden.ITEMS) or any(
+    expected = [f"{name} {json.dumps(inp)}" for name, inp, _ in FORBIDDEN]
+    expected.append("open_release('../candidates')")
+    if [row.get("request") for row in report["authorization"]] != expected:
+        raise ValueError("Incomplete authorization checks")
+    if report["items_run"] != len(golden.ITEMS) or any(
             report[k]["items"] != report["items_run"] for k in ("B0", "B1")):
         raise ValueError("Partial evaluation")
     decision = decide(report["B1"], report["authorization"], report["B0"], True)
@@ -587,7 +601,7 @@ def _promotable(settings, release_id: str) -> tuple[bool, str]:
     baseline run, scored against today's golden set, on the system that would serve it."""
     f = report_dir(settings, release_id) / "report.json"
     if not f.is_file():
-        return False, f"no evaluation report for {release_id}; run: python -m rag eval --release {release_id} --baseline"
+        return False, f"no evaluation report for {release_id}; run: python -m rag eval --release {release_id} --baseline --max-cost <approved-usd>"
     report = json.loads(f.read_text(encoding="utf-8"))
     if report.get("release_id") != release_id or not report.get("full_golden_set"):
         return False, f"the report in {f.parent} is not a full evaluation of {release_id}"
